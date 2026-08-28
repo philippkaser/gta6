@@ -1,4 +1,4 @@
-import { D, DISTRICT_NAMES, PLAYER } from './config'
+import { D, DISTRICT_NAMES, PLAYER, WATER_Y } from './config'
 import { MISSIONS, WEAPONS } from './defs'
 import { districtAt, randomRoadPoint } from './world/city'
 import { getWorld, spawnParticle, type World } from './world/runtime'
@@ -169,8 +169,8 @@ function updateWater(w: World, dt: number) {
   if (veh) {
     veh.vx *= 1 - Math.min(1, dt * 2.4)
     veh.vz *= 1 - Math.min(1, dt * 2.4)
-    veh.y = Math.max(-1.6, veh.y - dt * 0.7)
-    damageVehicle(w, veh, dt * 90)
+    veh.y = Math.max(WATER_Y - 1.4, veh.y - dt * 1.1)
+    damageVehicle(w, veh, dt * 110)
     if (Math.random() < dt * 8) {
       spawnParticle(w, veh.x + (Math.random() - 0.5) * 3, 0.1, veh.z + (Math.random() - 0.5) * 3,
         (Math.random() - 0.5) * 2, 1.6 + Math.random() * 2, (Math.random() - 0.5) * 2,
@@ -179,8 +179,9 @@ function updateWater(w: World, dt: number) {
   } else {
     p.vx *= 1 - Math.min(1, dt * 3.2)
     p.vz *= 1 - Math.min(1, dt * 3.2)
-    p.y = Math.max(-0.5, p.y - dt * 0.6)
-    damagePlayer(w, dt * 16)
+    // Sink below the surface rather than standing on it.
+    p.y = Math.max(WATER_Y - 0.45, p.y - dt * 1.5)
+    damagePlayer(w, dt * 26)
     if (Math.random() < dt * 6) {
       spawnParticle(w, p.x + (Math.random() - 0.5) * 1.2, 0.1, p.z + (Math.random() - 0.5) * 1.2,
         (Math.random() - 0.5) * 1.4, 1.2 + Math.random(), (Math.random() - 0.5) * 1.4,

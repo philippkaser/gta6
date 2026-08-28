@@ -15,7 +15,7 @@ import { damageVehicle, stepVehicle } from '../src/game/systems/vehicles'
 import { startMission } from '../src/game/systems/missions'
 import { refreshWorldMarkers } from '../src/game/systems/missions'
 import { input } from '../src/game/input'
-import { CELL, D, WORLD } from '../src/game/config'
+import { CELL, D, WATER_Y, WORLD } from '../src/game/config'
 import { MISSIONS, VEHICLES, WEAPONS } from '../src/game/defs'
 
 const noopCallbacks = (): EngineCallbacks => ({
@@ -261,7 +261,7 @@ describe('player', () => {
     resetInput()
     // Walking into the sea sinks the player to the drowning floor; nothing
     // should ever take them below it, or launch them into the air.
-    expect(w.player.y).toBeGreaterThanOrEqual(-0.55)
+    expect(w.player.y).toBeGreaterThanOrEqual(WATER_Y - 0.5)
     expect(w.player.y).toBeLessThan(2.5)
     expect(Number.isFinite(w.player.x)).toBe(true)
     expect(Number.isFinite(w.player.z)).toBe(true)
