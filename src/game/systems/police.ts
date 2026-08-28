@@ -17,7 +17,9 @@ let foundTimer = 0
 export function resetWanted(w: World) {
   w.wanted = 0
   w.wantedHeat = 0
+  lastHeat = 0
   coolTimer = 0
+  foundTimer = 0
   for (const v of w.vehicles) {
     if (v.chasing) {
       v.chasing = false
@@ -46,7 +48,7 @@ function spawnCruiser(w: World, stars: number) {
     const n = nodes[idx]
     if (!n.links.length) continue
     const d = Math.hypot(n.x - p.x, n.z - p.z)
-    if (d < 70 || d > 210) continue
+    if (d < 92 || d > 230) continue
     resetVehicle(slot, stars >= 3 && Math.random() < 0.5 ? POLICE_INTERCEPTOR : POLICE_CRUISER)
     slot.role = 'police'
     slot.occupant = 'cop'
@@ -69,30 +71,40 @@ function spawnCruiser(w: World, stars: number) {
 function spawnFootCop(w: World) {
   const p = w.player
   const angle = Math.random() * Math.PI * 2
-  const r = 34 + Math.random() * 26
+  const r = 30 + Math.random() * 26
   spawnPed(w, p.x + Math.cos(angle) * r, p.z + Math.sin(angle) * r, { cop: true })
 }
 
 export function updatePolice(w: World, dt: number) {
   const p = w.player
 
-  // Heat decays only once the player breaks contact.
+  // Heat only bleeds off once the player is genuinely out of contact. Committing
+  // a fresh crime resets the clock even if nobody is currently looking.
   const gained = w.wantedHeat - lastHeat
   lastHeat = w.wantedHeat
-  if (gained > 0.5) coolTimer = 0
+
+  let contact = false
+  for (const v of w.vehicles) {
+    if (v.alive && v.chasing && Math.hypot(v.x - p.x, v.z - p.z) < 60) {
+      contact = true
+      break
+    }
+  }
+  if (!contact) {
+    for (const ped of w.peds) {
+      if (ped.alive && ped.isCop && ped.state !== 'dead' && Math.hypot(ped.x - p.x, ped.z - p.z) < 45) {
+        contact = true
+        break
+      }
+    }
+  }
+
+  if (gained > 0.5 || contact) coolTimer = 0
   else coolTimer += dt
 
-  let seen = false
-  for (const v of w.vehicles) {
-    if (v.alive && v.chasing && Math.hypot(v.x - p.x, v.z - p.z) < 55) seen = true
-  }
-  for (const ped of w.peds) {
-    if (ped.alive && ped.isCop && ped.state !== 'dead' && Math.hypot(ped.x - p.x, ped.z - p.z) < 40) seen = true
-  }
-  if (seen) coolTimer = 0
-
-  if (coolTimer > COOL_DELAY && w.wantedHeat > 0) {
-    w.wantedHeat = Math.max(0, w.wantedHeat - dt * (140 + w.wanted * 90))
+  const evading = coolTimer > COOL_DELAY
+  if (evading && w.wantedHeat > 0) {
+    w.wantedHeat = Math.max(0, w.wantedHeat - dt * (70 + w.wanted * 48))
     lastHeat = w.wantedHeat
   }
 
@@ -105,17 +117,18 @@ export function updatePolice(w: World, dt: number) {
 
   if (w.wanted === 0) return
 
-  // Maintain the pursuit fleet.
+  // Maintain the pursuit fleet — but stop hunting once the player has shaken them.
   let units = 0
   for (const v of w.vehicles) if (v.alive && v.chasing) units++
-  const want = MAX_UNITS[w.wanted]
+  const want = evading ? 0 : MAX_UNITS[w.wanted]
   foundTimer -= dt
   if (units < want && foundTimer <= 0) {
     if (spawnCruiser(w, w.wanted)) foundTimer = Math.max(0.8, 3.2 - w.wanted * 0.5)
   }
 
-  // Foot patrols show up once things escalate.
-  if (w.wanted >= 2) {
+  // Foot patrols arrive on an active scene. Spawning them next to a player who
+  // has already shaken the pursuit would make escaping impossible.
+  if (w.wanted >= 2 && contact) {
     let footCops = 0
     for (const ped of w.peds) if (ped.alive && ped.isCop && ped.state !== 'dead') footCops++
     const wantFoot = (w.wanted - 1) * 3

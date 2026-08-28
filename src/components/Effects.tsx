@@ -58,7 +58,7 @@ export function ParticleFx() {
       let alpha: number
       if (p.kind === 2) alpha = Math.min(1, t * 2.2)
       else if (p.kind === 1) alpha = Math.min(0.55, t * 0.9)
-      else if (p.kind === 6) alpha = 0.5
+      else if (p.kind === 6) alpha = 0.2
       else alpha = Math.min(1, t * 1.6)
 
       dummy.position.set(p.x, p.y, p.z)

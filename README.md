@@ -9,7 +9,14 @@ bun install
 bun run dev        # http://localhost:5173
 bun run build      # typecheck + production bundle into dist/
 bun run preview    # serve the production build
+bun test           # headless simulation tests
+bun run check      # typecheck + tests
 ```
+
+Because the game layer imports neither React nor Three.js, the entire world can be
+built, stepped and asserted on without a browser — `tests/sim.test.ts` covers city
+generation, traffic, crowds, vehicle physics, combat, the wanted system, missions
+and long-run numerical stability.
 
 ## What is in the city
 

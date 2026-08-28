@@ -117,7 +117,7 @@ function updateWeather(w: World, dt: number) {
 
   // Rain particles rain down around the player only.
   if (w.weather > 0.45) {
-    rainAccum += dt * (w.weather - 0.45) * 620
+    rainAccum += dt * (w.weather - 0.45) * 430
     const p = w.player
     while (rainAccum >= 1) {
       rainAccum -= 1
@@ -126,7 +126,7 @@ function updateWeather(w: World, dt: number) {
       spawnParticle(
         w, p.x + Math.cos(a) * r, 14 + Math.random() * 8, p.z + Math.sin(a) * r,
         w.wind * 2.4, -30 - Math.random() * 9, w.wind * 0.8,
-        0.75, 0.1, 6, 0.66, 0.78, 0.94, 0, 0,
+        0.72, 0.055, 6, 0.6, 0.7, 0.86, 0, 0,
       )
     }
   }

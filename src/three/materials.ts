@@ -200,9 +200,9 @@ export function createGroundMaterial(city: CityData) {
         // ---- rain wetness: darker, glossier, with puddles in the low spots
         float puddle = smoothstep(0.55, 0.78, fbm(world * 0.16 + 3.0)) * uWetness;
         float wet = clamp(uWetness * 0.85 + puddle, 0.0, 1.0);
-        albedo *= mix(1.0, 0.45, wet);
-        rough = mix(rough, 0.06, wet * 0.92);
-        metal = mix(metal, 0.28, wet);
+        albedo *= mix(1.0, 0.38, wet);
+        rough = mix(rough, 0.1, wet * 0.92);
+        metal = mix(metal, 0.18, wet);
 
         // Ripples on standing water.
         if (puddle > 0.02) {
@@ -389,10 +389,10 @@ export function createBuildingMaterial() {
 export function createWaterMaterial() {
   const mat = new MeshStandardMaterial({
     color: new Color(0.02, 0.07, 0.11),
-    roughness: 0.06,
-    metalness: 0.42,
+    roughness: 0.3,
+    metalness: 0.0,
     transparent: true,
-    opacity: 0.94,
+    opacity: 0.95,
   })
 
   mat.onBeforeCompile = (shader) => {
@@ -457,8 +457,8 @@ export function createWaterMaterial() {
         vec3 refl = reflect(-viewDirW, normalize(vec3(-vWave.x, 1.0, -vWave.z)));
         refl.y = abs(refl.y);
         vec3 sky = skyColor(refl, uSunDir, uSkyZenith, uSkyHorizon, uSunColor, uNight, uWeather, uTime);
-        vec3 deep = mix(vec3(0.008, 0.045, 0.075), vec3(0.02, 0.11, 0.14), 1.0 - uNight);
-        diffuseColor.rgb = mix(deep, sky * 0.85, clamp(fres * 1.5 + 0.12, 0.0, 1.0));
+        vec3 deep = mix(vec3(0.006, 0.032, 0.055), vec3(0.014, 0.075, 0.1), 1.0 - uNight);
+        diffuseColor.rgb = mix(deep, sky * 0.38, clamp(fres * 1.05 + 0.05, 0.0, 0.72));
         `,
       )
   }
