@@ -213,6 +213,15 @@ function handleWeaponSwitch(w: World) {
 export function updatePlayer(w: World, dt: number, ev?: PlayerEvents) {
   const p = w.player
 
+  // Death is detected here and nowhere else, before any early return, so dying
+  // in a vehicle or to a hazard respawns exactly like dying on foot.
+  if (p.health <= 0 && p.dead <= 0) {
+    p.health = 0
+    p.dead = 0.001
+    if (p.inVehicle >= 0) exitVehicle(w, ev)
+    ev?.onDied?.()
+  }
+
   if (p.dead > 0) {
     p.dead += dt
     updateCamera(w, dt)
@@ -249,7 +258,7 @@ export function updatePlayer(w: World, dt: number, ev?: PlayerEvents) {
       if (input.handbrake) v.braking = Math.max(v.braking, 0.55)
       if (v.exploded) {
         damagePlayer(w, dt * 55)
-        if (p.health <= 0 || Math.random() < dt * 0.9) exitVehicle(w, ev)
+        if (Math.random() < dt * 0.9) exitVehicle(w, ev)
       }
 
       stepVehicle(w, v, dt)
@@ -415,8 +424,4 @@ export function updatePlayer(w: World, dt: number, ev?: PlayerEvents) {
     } else bustTimer = Math.max(0, bustTimer - dt)
   } else bustTimer = 0
 
-  if (p.health <= 0 && p.dead <= 0) {
-    p.dead = 0.001
-    ev?.onDied?.()
-  }
 }

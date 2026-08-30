@@ -217,10 +217,9 @@ export function damagePlayer(w: World, amount: number) {
   }
   p.health -= amount
   w.cam.shake = Math.min(1.4, w.cam.shake + amount * 0.012)
-  if (p.health <= 0) {
-    p.health = 0
-    p.dead = 0.001
-  }
+  // Only zero the health here. `updatePlayer` owns the death transition so the
+  // onDied callback — and therefore the respawn — always fires exactly once.
+  if (p.health <= 0) p.health = 0
 }
 
 export function updatePeds(w: World, dt: number) {

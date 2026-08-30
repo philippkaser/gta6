@@ -109,14 +109,30 @@ interface Lot {
   d: number
 }
 
-/** Recursively split a block footprint into buildable lots. */
+/**
+ * Recursively split a block footprint into buildable lots.
+ *
+ * Every split keeps both halves at or above `minSize`, so no lot can come out
+ * narrower than a building needs. Emitting slivers here used to force the
+ * caller to clamp footprints up to a floor, which pushed buildings straight
+ * through their neighbours.
+ */
 function subdivide(x: number, z: number, w: number, d: number, minSize: number, rand: () => number, out: Lot[]) {
-  if ((w < minSize * 2 && d < minSize * 2) || out.length > 512) {
+  const canSplitW = w >= minSize * 2
+  const canSplitD = d >= minSize * 2
+  if ((!canSplitW && !canSplitD) || out.length > 400) {
     out.push({ x, z, w, d })
     return
   }
-  const splitAlongW = w > d ? rand() < 0.86 : rand() < 0.14
-  const t = 0.36 + rand() * 0.28
+
+  let splitAlongW: boolean
+  if (canSplitW && canSplitD) splitAlongW = w > d ? rand() < 0.86 : rand() < 0.14
+  else splitAlongW = canSplitW
+
+  const span = splitAlongW ? w : d
+  const floor = minSize / span // <= 0.5, because span >= minSize * 2
+  const t = floor + rand() * (1 - floor * 2)
+
   if (splitAlongW) {
     const a = w * t
     subdivide(x - (w - a) / 2, z, a, d, minSize, rand, out)
@@ -205,8 +221,9 @@ function buildBlock(i: number, j: number, district: number, city: CityData, rand
   for (const lot of lots) {
     if (rand() < (district === D.SUBURB ? 0.24 : 0.1)) continue // vacant lot / yard
     const inset = district === D.SUBURB ? 3.2 : 1.1
-    const w = Math.max(5, lot.w - inset * 2)
-    const d = Math.max(5, lot.d - inset * 2)
+    const w = lot.w - inset * 2
+    const d = lot.d - inset * 2
+    if (w < 4.5 || d < 4.5) continue // lot too small to build on; leave it as yard
     const foot = Math.min(w, d)
 
     let h: number
@@ -438,6 +455,50 @@ export function boxesNear(city: CityData, x: number, z: number): Int32Array {
 }
 
 const EMPTY = new Int32Array(0)
+
+export const enum Surface {
+  Water = 0,
+  Road = 1,
+  Block = 2,
+}
+
+/**
+ * What is actually underfoot at this position.
+ *
+ * A carriageway runs along the west and north edge of every cell, so a road can
+ * legitimately sit inside a cell the district map calls water — it is the strip
+ * flanking a land block. `districtAt` cannot tell those apart, which is why
+ * anything asking "am I over water?" must ask here instead.
+ *
+ * This must stay in lockstep with the discard rules in the ground shader
+ * (`createGroundMaterial`), or the player will drown on visible tarmac.
+ */
+export function surfaceAt(city: CityData, x: number, z: number): Surface {
+  const gx = (x + HALF) / CELL
+  const gz = (z + HALF) / CELL
+  const i = Math.floor(gx)
+  const j = Math.floor(gz)
+  const fx = (gx - i) * CELL
+  const fz = (gz - j) * CELL
+
+  const land = (a: number, b: number) =>
+    a >= 0 && b >= 0 && a < GN && b < GN && city.districts[b * GN + a] !== D.WATER
+
+  const here = land(i, j)
+  const roadX = fx < ROAD
+  const roadZ = fz < ROAD
+
+  if (roadX && roadZ) {
+    return here || land(i - 1, j) || land(i, j - 1) || land(i - 1, j - 1) ? Surface.Road : Surface.Water
+  }
+  if (roadX) return here || land(i - 1, j) ? Surface.Road : Surface.Water
+  if (roadZ) return here || land(i, j - 1) ? Surface.Road : Surface.Water
+  return here ? Surface.Block : Surface.Water
+}
+
+/** True when there is no ground here at all — open water. */
+export const overWater = (city: CityData, x: number, z: number) =>
+  surfaceAt(city, x, z) === Surface.Water
 
 export function districtAt(city: CityData, x: number, z: number): number {
   const i = Math.floor((x + HALF) / CELL)

@@ -9,6 +9,7 @@ import { ExplosionFx, MarkerFx, ParticleFx, PickupFx, PostFx, TracerFx } from '.
 import { HUD } from './ui/HUD'
 import { ControlsScreen, PauseMenu, ShopScreen, TitleScreen } from './ui/Menus'
 import { buildCity, randomRoadPoint } from './game/world/city'
+import { sidewalkNear } from './game/systems/collision'
 import { createWorld, getWorld, hasWorld } from './game/world/runtime'
 import { seedCollectibles, seedPickups, seedWeapons } from './game/engine'
 import { refreshWorldMarkers } from './game/systems/missions'
@@ -53,9 +54,11 @@ export default function App() {
       }
       refreshWorldMarkers(w, save?.completed ?? [])
 
-      const start = randomRoadPoint(city, { x: 0, z: 0 }, 0, 260)
+      const road = randomRoadPoint(city, { x: 0, z: 0 }, 0, 260)
+      const start = sidewalkNear(city, road.x, road.z)
       w.player.x = start.x
       w.player.z = start.z
+      w.player.invuln = 3
       w.cam.x = start.x
       w.cam.z = start.z + 8
 

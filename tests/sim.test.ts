@@ -3,10 +3,14 @@
  * so the whole world can be stepped and asserted on directly.
  */
 import { describe, expect, test } from 'bun:test'
-import { boxesNear, buildCity, districtAt, nearestNode, onRoad, randomRoadPoint } from '../src/game/world/city'
-import { circleBlocked } from '../src/game/systems/collision'
+import {
+  boxesNear, buildCity, districtAt, nearestNode, onRoad, overWater, randomRoadPoint, surfaceAt, Surface,
+} from '../src/game/world/city'
+import { circleBlocked, sidewalkNear } from '../src/game/systems/collision'
 import { createWorld, freeVehicle, getWorld, type Vehicle, type World } from '../src/game/world/runtime'
-import { seedCollectibles, seedPickups, seedWeapons, stepGame, type EngineCallbacks } from '../src/game/engine'
+import {
+  respawnPlayer, seedCollectibles, seedPickups, seedWeapons, stepGame, type EngineCallbacks,
+} from '../src/game/engine'
 import { enterVehicle } from '../src/game/systems/player'
 import { resetVehicle } from '../src/game/systems/traffic'
 import { spawnPed, damagePed } from '../src/game/systems/peds'
@@ -32,7 +36,8 @@ const noopCallbacks = (): EngineCallbacks => ({
 function freshWorld(): World {
   const city = buildCity()
   const w = createWorld(city)
-  const start = randomRoadPoint(city, { x: 0, z: 0 }, 0, 300)
+  const road = randomRoadPoint(city, { x: 0, z: 0 }, 0, 300)
+  const start = sidewalkNear(city, road.x, road.z)
   w.player.x = start.x
   w.player.z = start.z
   return w
@@ -146,6 +151,109 @@ describe('city generation', () => {
       ]
       expect(quadrants.some((d) => d !== D.WATER)).toBe(true)
     }
+  })
+})
+
+describe('regressions', () => {
+  const city = buildCity()
+
+  test('no two buildings share ground', () => {
+    // Footprints used to be clamped up to a 5 m floor, which pushed small lots
+    // straight through their neighbours.
+    const byCell = new Map<string, typeof city.buildings>()
+    for (const b of city.buildings) {
+      if (b.y > 0) continue // stacked setbacks deliberately sit on their base
+      const key = `${Math.floor(b.x / CELL)},${Math.floor(b.z / CELL)}`
+      const list = byCell.get(key)
+      if (list) list.push(b)
+      else byCell.set(key, [b])
+    }
+    let overlaps = 0
+    for (const list of byCell.values()) {
+      for (let i = 0; i < list.length; i++) {
+        for (let j = i + 1; j < list.length; j++) {
+          const a = list[i]
+          const b = list[j]
+          const ox = (a.w + b.w) / 2 - Math.abs(a.x - b.x)
+          const oz = (a.d + b.d) / 2 - Math.abs(a.z - b.z)
+          if (ox > 0.05 && oz > 0.05) overlaps++
+        }
+      }
+    }
+    expect(overlaps).toBe(0)
+  })
+
+  test('the surface test never calls a carriageway open water', () => {
+    // Roads run through cells the district map calls water. Drowning on those
+    // made a fifth of all start positions instantly fatal.
+    for (const n of city.nodes) {
+      if (!n.links.length) continue
+      expect(surfaceAt(city, n.x, n.z)).toBe(Surface.Road)
+      expect(overWater(city, n.x, n.z)).toBe(false)
+    }
+  })
+
+  test('start positions are on dry pavement, clear of buildings', () => {
+    for (let i = 0; i < 120; i++) {
+      const road = randomRoadPoint(city, { x: 0, z: 0 }, 0, 1e9)
+      const spot = sidewalkNear(city, road.x, road.z)
+      expect(overWater(city, spot.x, spot.z)).toBe(false)
+      expect(circleBlocked(city, spot.x, spot.z, 0.7)).toBe(false)
+    }
+  })
+
+  test('an idle player survives a fresh spawn', () => {
+    for (let session = 0; session < 12; session++) {
+      const w = freshWorld()
+      resetInput()
+      run(10)
+      expect(w.player.health).toBeGreaterThan(0)
+      expect(w.player.dead).toBe(0)
+    }
+  })
+
+  test('death fires once and hands back control', () => {
+    const w = freshWorld()
+    let deaths = 0
+    const cb = noopCallbacks()
+    cb.onDied = () => {
+      deaths++
+    }
+    w.player.health = 0
+    run(0.2, cb)
+    expect(deaths).toBe(1)
+    expect(w.player.dead).toBeGreaterThan(0)
+
+    run(2, cb)
+    expect(deaths).toBe(1) // never re-fires while dead
+
+    respawnPlayer(w, false)
+    expect(w.player.dead).toBe(0)
+    expect(w.player.health).toBeGreaterThan(0)
+
+    // Control is restored: the player responds to input again.
+    resetInput()
+    const x0 = w.player.x
+    const z0 = w.player.z
+    input.forward = 1
+    run(3, cb)
+    resetInput()
+    expect(Math.hypot(w.player.x - x0, w.player.z - z0)).toBeGreaterThan(2)
+  })
+
+  test('dying inside a vehicle still respawns', () => {
+    const w = freshWorld()
+    let deaths = 0
+    const cb = noopCallbacks()
+    cb.onDied = () => {
+      deaths++
+    }
+    const car = placeCar(w, 1, w.player.x + 2, w.player.z)
+    enterVehicle(w, car.id)
+    w.player.health = 0
+    run(0.2, cb)
+    expect(deaths).toBe(1)
+    expect(w.player.inVehicle).toBe(-1)
   })
 })
 

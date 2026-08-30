@@ -1,12 +1,13 @@
 import { D, DISTRICT_NAMES, PLAYER, WATER_Y } from './config'
 import { MISSIONS, WEAPONS } from './defs'
-import { districtAt, randomRoadPoint } from './world/city'
+import { districtAt, overWater, randomRoadPoint } from './world/city'
 import { getWorld, spawnParticle, type World } from './world/runtime'
 import { updatePlayer, type PlayerEvents } from './systems/player'
 import { updateTraffic } from './systems/traffic'
 import { updatePeds } from './systems/peds'
 import { updatePolice, clearHeat } from './systems/police'
 import { updateParticles, updateProjectiles } from './systems/combat'
+import { sidewalkNear } from './systems/collision'
 import { damagePlayer } from './systems/peds'
 import { damageVehicle } from './systems/vehicles'
 import {
@@ -86,7 +87,8 @@ export function seedPickups(w: World) {
 
 export function respawnPlayer(w: World, busted: boolean) {
   const p = w.player
-  const pt = randomRoadPoint(w.city, p, 90, 400)
+  const road = randomRoadPoint(w.city, p, 90, 400)
+  const pt = sidewalkNear(w.city, road.x, road.z)
   p.x = pt.x
   p.z = pt.z
   p.y = 0
@@ -163,8 +165,10 @@ function updateMarkers(w: World, dt: number, cb: EngineCallbacks, completed: str
 /** The sea is not swimmable: it drags you down and drowns you. */
 function updateWater(w: World, dt: number) {
   const p = w.player
-  const inSea = districtAt(w.city, p.x, p.z) === D.WATER
-  if (!inSea) return
+  // Must be the surface test, not the district: carriageways run through cells
+  // the district map calls water, and drowning on those made the game
+  // unplayable from a fifth of all start positions.
+  if (!overWater(w.city, p.x, p.z)) return
   const veh = p.inVehicle >= 0 ? w.vehicles[p.inVehicle] : null
   if (veh) {
     veh.vx *= 1 - Math.min(1, dt * 2.4)

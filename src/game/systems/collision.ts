@@ -1,5 +1,5 @@
-import { CELL, GN, HALF } from '../config'
-import { boxesNear, type CityData } from '../world/city'
+import { CELL, GN, HALF, ROAD } from '../config'
+import { Surface, boxesNear, nearestNode, surfaceAt, type CityData } from '../world/city'
 import type { Ped, Vehicle, World } from '../world/runtime'
 
 export interface Hit {
@@ -285,4 +285,29 @@ export function hasLineOfSight(w: World, ax: number, ay: number, az: number, bx:
   if (len < 0.001) return true
   const h = rayCity(w.city, ax, ay, az, dx / len, dy / len, dz / len, len - 0.4)
   return !h.hit
+}
+
+
+/**
+ * A safe place to put a person: on the pavement beside the nearest junction,
+ * clear of buildings and out of the carriageway. Dropping the player onto a
+ * road node span put them in the middle of moving traffic.
+ */
+export function sidewalkNear(city: CityData, x: number, z: number): { x: number; z: number } {
+  const idx = nearestNode(city, x, z)
+  const node = city.nodes[idx]
+  if (!node) return { x, z }
+
+  const off = ROAD / 2 + 1.9
+  const corners: [number, number][] = [
+    [off, off], [off, -off], [-off, off], [-off, -off],
+  ]
+  for (const [ox, oz] of corners) {
+    const px = node.x + ox
+    const pz = node.z + oz
+    if (surfaceAt(city, px, pz) !== Surface.Block) continue
+    if (circleBlocked(city, px, pz, 0.9)) continue
+    return { x: px, z: pz }
+  }
+  return { x: node.x, z: node.z }
 }
