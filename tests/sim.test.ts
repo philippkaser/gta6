@@ -14,13 +14,19 @@ import {
 import { enterVehicle } from '../src/game/systems/player'
 import { resetVehicle } from '../src/game/systems/traffic'
 import { spawnPed, damagePed } from '../src/game/systems/peds'
+import { seaLevelAt, waveHeight } from '../src/game/world/water'
 import { explode } from '../src/game/systems/combat'
 import { damageVehicle, stepVehicle } from '../src/game/systems/vehicles'
 import { startMission } from '../src/game/systems/missions'
 import { refreshWorldMarkers } from '../src/game/systems/missions'
 import { input } from '../src/game/input'
 import { CELL, D, WATER_Y, WORLD } from '../src/game/config'
-import { MISSIONS, VEHICLES, WEAPONS } from '../src/game/defs'
+import {
+  BOAT_FAST, HELI_CIVILIAN, MISSIONS, VEHICLES, WEAPONS, domainOf,
+} from '../src/game/defs'
+import { FOE_PLAYER, Faction, factionsHostile } from '../src/game/world/runtime'
+import { stepVehicleAny } from '../src/game/systems/vehicles'
+import { activeIncidents, resetIncidents } from '../src/game/systems/events'
 
 const noopCallbacks = (): EngineCallbacks => ({
   objective: () => {},
@@ -346,7 +352,8 @@ describe('player', () => {
   test('drives a vehicle and covers ground', () => {
     const w = freshWorld()
     resetInput()
-    const car = placeCar(w, 3, w.player.x + 2, w.player.z)
+    // The player now spawns on the pavement, so put the car on open tarmac.
+    const car = placeCarOnRoad(w, 3)
     enterVehicle(w, car.id)
     expect(w.player.inVehicle).toBe(car.id)
 
@@ -557,5 +564,244 @@ describe('simulation stability', () => {
     expect(w.clock).not.toBe(t0)
     expect(w.clock).toBeGreaterThanOrEqual(0)
     expect(w.clock).toBeLessThan(24)
+  })
+})
+
+
+/* ------------------------------------------------------------- air and sea */
+
+describe('rotorcraft', () => {
+  test('sits on the pad, climbs on collective, and flies on pitch', () => {
+    const w = freshWorld()
+    const pad = w.city.helipads[0]
+    const h = placeCar(w, HELI_CIVILIAN, pad.x, pad.z)
+    h.occupant = 'player'
+
+    h.collective = 0.5
+    for (let i = 0; i < 120; i++) stepVehicleAny(w, h, 1 / 60)
+    expect(h.y).toBeLessThan(0.2) // neutral collective holds it down
+
+    h.collective = 1
+    for (let i = 0; i < 240; i++) stepVehicleAny(w, h, 1 / 60)
+    expect(h.y).toBeGreaterThan(12)
+
+    const x0 = h.x
+    const z0 = h.z
+    h.collective = 0.5
+    h.throttle = 1 // nose down
+    for (let i = 0; i < 240; i++) stepVehicleAny(w, h, 1 / 60)
+    expect(Math.hypot(h.x - x0, h.z - z0)).toBeGreaterThan(15)
+    expect(Number.isFinite(h.y)).toBe(true)
+  })
+
+  test('flies over buildings it could not drive through', () => {
+    const w = freshWorld()
+    // Park it right against a building, then climb above the roof line.
+    const box = w.city.boxes.find((b) => b.h > 8 && b.h < 20)!
+    const h = placeCar(w, HELI_CIVILIAN, box.x, box.z)
+    h.occupant = 'player'
+    h.y = box.h + 12
+    h.collective = 0.5
+    const y0 = h.y
+    for (let i = 0; i < 120; i++) stepVehicleAny(w, h, 1 / 60)
+    // Above the roof there is nothing to push it out of, so it holds station.
+    expect(Math.abs(h.y - y0)).toBeLessThan(6)
+    expect(Math.hypot(h.x - box.x, h.z - box.z)).toBeLessThan(6)
+  })
+})
+
+describe('boats', () => {
+  test('make way over water and bog down on land', () => {
+    const w = freshWorld()
+    const mooring = w.city.moorings[0]
+    expect(overWater(w.city, mooring.x, mooring.z)).toBe(true)
+
+    const b = placeCar(w, BOAT_FAST, mooring.x, mooring.z)
+    b.heading = mooring.heading
+    b.occupant = 'player'
+    b.throttle = 1
+    const x0 = b.x
+    const z0 = b.z
+    for (let i = 0; i < 300; i++) stepVehicleAny(w, b, 1 / 60)
+    expect(Math.hypot(b.x - x0, b.z - z0)).toBeGreaterThan(12)
+    // Riding the surface, not the seabed or the sky.
+    expect(b.y).toBeGreaterThan(WATER_Y - 1.5)
+    expect(b.y).toBeLessThan(WATER_Y + 1.5)
+
+    const road = randomRoadPoint(w.city, { x: 0, z: 0 }, 0, 1e9)
+    const beached = placeCar(w, BOAT_FAST, road.x, road.z)
+    beached.occupant = 'player'
+    beached.throttle = 1
+    for (let i = 0; i < 300; i++) stepVehicleAny(w, beached, 1 / 60)
+    expect(Math.abs(beached.speed)).toBeLessThan(1)
+  })
+
+  test('the sea the boat rides matches the sea the shader draws', () => {
+    // Both read from waveHeight(); this guards them drifting apart.
+    for (let i = 0; i < 20; i++) {
+      const x = (Math.random() - 0.5) * 800
+      const z = (Math.random() - 0.5) * 800
+      const t = Math.random() * 40
+      const a = seaLevelAt(x, z, t, 0.3)
+      const b = WATER_Y + waveHeight(x, z, t, 0.3)
+      expect(a).toBeCloseTo(b, 6)
+    }
+  })
+
+  test('every vehicle declares a coherent domain', () => {
+    for (const v of VEHICLES) {
+      const domain = domainOf(v)
+      expect(['road', 'air', 'water']).toContain(domain)
+      if (domain === 'air') expect(v.cls).toBe('heli')
+      if (domain === 'water') expect(v.cls).toBe('boat')
+      if (domain === 'road') expect(v.wheelR).toBeGreaterThan(0.25)
+    }
+  })
+})
+
+/* ---------------------------------------------------------------- factions */
+
+describe('factions', () => {
+  test('civilians are never a party to a fight', () => {
+    expect(factionsHostile(Faction.Civilian, Faction.GangRed)).toBe(false)
+    expect(factionsHostile(Faction.GangRed, Faction.Civilian)).toBe(false)
+    expect(factionsHostile(Faction.GangRed, Faction.GangRed)).toBe(false)
+    expect(factionsHostile(Faction.GangRed, Faction.GangBlue)).toBe(true)
+    expect(factionsHostile(Faction.Police, Faction.GangBlue)).toBe(true)
+  })
+
+  test('rival crews shoot each other without involving the player', () => {
+    const w = freshWorld()
+
+    // Line them up along an open street so neither crew is behind a wall, and
+    // stand the player well back on the pavement.
+    const node = w.city.nodes.find((n) => n.links.length > 0)!
+    const along = w.city.nodes[node.links[0]]
+    const span = Math.hypot(along.x - node.x, along.z - node.z) || 1
+    const dx = (along.x - node.x) / span
+    const dz = (along.z - node.z) / span
+    const stand = sidewalkNear(w.city, node.x - dx * 70, node.z - dz * 70)
+    w.player.x = stand.x
+    w.player.z = stand.z
+    w.player.invuln = 999 // this test is about the crews, not the player's luck
+
+    const crew = []
+    for (let i = 0; i < 4; i++) {
+      const a = spawnPed(w, node.x + dx * (2 + i * 2), node.z + dz * (2 + i * 2), { faction: Faction.GangRed })
+      const b = spawnPed(w, node.x + dx * (20 + i * 2), node.z + dz * (20 + i * 2), { faction: Faction.GangBlue })
+      if (a) crew.push(a)
+      if (b) crew.push(b)
+    }
+    expect(crew.length).toBe(8)
+
+    run(20)
+
+    // Count only the peds this test placed, not ambient crews that wandered in.
+    const down = crew.filter((p) => !p.alive || p.state === 'dead').length
+    expect(down).toBeGreaterThan(0)
+    expect(w.wanted).toBe(0) // a turf war is not the player's crime
+    // And nobody switched targets to an uninvolved bystander.
+    expect(crew.some((p) => p.foe === FOE_PLAYER)).toBe(false)
+  })
+
+  test('shooting a crew member turns that crew on the player', () => {
+    const w = freshWorld()
+    const member = spawnPed(w, w.player.x + 8, w.player.z + 4, { faction: Faction.GangRed })!
+    expect(w.gangAnger[Faction.GangRed]).toBe(0)
+    damagePed(w, member, 20, true)
+    expect(w.gangAnger[Faction.GangRed]).toBeGreaterThan(0)
+    expect(w.gangAnger[Faction.GangBlue]).toBe(0) // and only that crew
+  })
+})
+
+/* --------------------------------------------------------------- dispatch */
+
+describe('emergency response', () => {
+  test('a body opens a medical incident and gets a unit assigned', () => {
+    const w = freshWorld()
+    resetIncidents()
+    const victim = spawnPed(w, w.player.x + 12, w.player.z + 6)!
+    damagePed(w, victim, 500, false)
+
+    run(4)
+    const medical = activeIncidents().filter((i) => i.kind === 'medical')
+    expect(medical.length).toBeGreaterThan(0)
+    expect(medical[0].vehicle).toBeGreaterThanOrEqual(0)
+    const unit = w.vehicles[medical[0].vehicle]
+    expect(unit.alive).toBe(true)
+    expect(unit.hasGoal).toBe(true)
+    expect(unit.sirenOn).toBe(true)
+  })
+
+  test('a unit that reaches the scene puts responders on the ground', () => {
+    const w = freshWorld()
+    resetIncidents()
+    const victim = spawnPed(w, w.player.x + 12, w.player.z + 6)!
+    damagePed(w, victim, 500, false)
+    run(4)
+
+    const inc = activeIncidents().find((i) => i.kind === 'medical')!
+    expect(inc.vehicle).toBeGreaterThanOrEqual(0)
+    const unit = w.vehicles[inc.vehicle]
+    // Skip the cross-town drive; this is about what happens on arrival.
+    unit.x = inc.rx
+    unit.z = inc.rz
+    unit.vx = 0
+    unit.vz = 0
+    const pedsBefore = w.peds.filter((p) => p.alive).length
+
+    run(3)
+    expect(inc.arrived).toBe(true)
+    expect(inc.respondersOut).toBe(true)
+    expect(w.peds.filter((p) => p.alive).length).toBeGreaterThan(pedsBefore)
+  })
+
+  test('a fire crew on scene puts the fire out', () => {
+    const w = freshWorld()
+    resetIncidents()
+    // Put it on the carriageway the player is standing beside.
+    const road = w.city.nodes[nearestNode(w.city, w.player.x, w.player.z)]
+    const car = placeCar(w, 1, road.x, road.z)
+    car.burning = 60 // far longer than the test, so only the crew can end it
+    car.health = VEHICLES[1].health * 0.9
+
+    run(4)
+    const inc = activeIncidents().find((i) => i.kind === 'fire')
+    expect(inc).toBeDefined()
+    expect(inc!.vehicle).toBeGreaterThanOrEqual(0)
+    const unit = w.vehicles[inc!.vehicle]
+    unit.x = inc!.rx
+    unit.z = inc!.rz
+    unit.vx = 0
+    unit.vz = 0
+
+    const burn0 = car.burning
+    run(6)
+    expect(inc!.arrived).toBe(true)
+    expect(car.burning).toBeLessThan(burn0 - 2)
+  })
+
+  test('incidents are bounded and release their units afterwards', () => {
+    const w = freshWorld()
+    resetIncidents()
+    for (let i = 0; i < 12; i++) {
+      const victim = spawnPed(w, w.player.x + 10 + i * 3, w.player.z + 6)
+      if (victim) damagePed(w, victim, 500, false)
+    }
+    run(20)
+    expect(activeIncidents().length).toBeLessThanOrEqual(4)
+
+    // Closing an incident releases its unit back into traffic rather than
+    // leaking it. Checked immediately: left running, the same slot can quite
+    // legitimately be dispatched again to one of the other bodies.
+    const dispatched = activeIncidents().map((i) => i.vehicle).filter((id) => id >= 0)
+    expect(dispatched.length).toBeGreaterThan(0)
+    resetIncidents(w)
+    for (const id of dispatched) {
+      const v = w.vehicles[id]
+      expect(v.hasGoal).toBe(false)
+      expect(v.role).not.toBe('mission')
+      expect(v.sirenOn).toBe(false)
+    }
   })
 })

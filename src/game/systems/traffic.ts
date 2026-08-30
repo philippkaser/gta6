@@ -1,7 +1,7 @@
 import { ROAD } from '../config'
-import { CIVILIAN_VEHICLES, PAINTS, VEHICLES } from '../defs'
+import { BOAT_FAST, BOAT_HEAVY, CIVILIAN_VEHICLES, HELI_CIVILIAN, PAINTS, VEHICLES, domainOf } from '../defs'
 import { circleBlocked } from './collision'
-import { collideVehicles, stepVehicle } from './vehicles'
+import { collideVehicles, stepVehicleAny } from './vehicles'
 import { freeVehicle, type Vehicle, type World } from '../world/runtime'
 
 const LANE = ROAD * 0.24
@@ -94,26 +94,28 @@ export function driveAI(w: World, v: Vehicle, dt: number) {
     return
   }
 
+  // Pursuit follows the player; dispatched units follow a fixed incident.
+  const goalX = v.chasing ? w.player.x : v.hasGoal ? v.goalX : undefined
+  const goalZ = v.chasing ? w.player.z : v.hasGoal ? v.goalZ : undefined
+
   laneTarget(w, v.from, v.to, tmpTarget)
   const dx = tmpTarget.x - v.x
   const dz = tmpTarget.z - v.z
   const dist = Math.hypot(dx, dz)
 
   if (dist < 7.5) {
-    const next = v.chasing
-      ? pickNextNode(w, v.to, v.from, w.player.x, w.player.z)
-      : pickNextNode(w, v.to, v.from)
+    const next = pickNextNode(w, v.to, v.from, goalX, goalZ)
     v.from = v.to
     v.to = next
     laneTarget(w, v.from, v.to, tmpTarget)
   }
 
-  // Close-quarters pursuit abandons the lane and drives straight at the target.
-  if (v.chasing) {
-    const pd = Math.hypot(w.player.x - v.x, w.player.z - v.z)
-    if (pd < 28) {
-      tmpTarget.x = w.player.x
-      tmpTarget.z = w.player.z
+  // Close in on the goal directly once the lane no longer helps.
+  if (goalX !== undefined && goalZ !== undefined) {
+    const gd = Math.hypot(goalX - v.x, goalZ - v.z)
+    if (gd < 28) {
+      tmpTarget.x = goalX
+      tmpTarget.z = goalZ
     }
   }
 
@@ -127,20 +129,37 @@ export function driveAI(w: World, v: Vehicle, dt: number) {
   // Slow into corners.
   limit *= 1 - clamp(Math.abs(err) * 0.85, 0, 0.72)
 
-  // Obstacle scan along the lane ahead.
+  // Obstacle scan along the lane ahead, and a listen for sirens behind.
   const fx = Math.sin(v.heading)
   const fz = Math.cos(v.heading)
-  const look = 5.5 + Math.abs(v.speed) * (v.chasing ? 0.55 : 0.95)
+  const emergency = v.sirenOn
+  const look = 5.5 + Math.abs(v.speed) * (v.chasing || emergency ? 0.55 : 0.95)
   let blocked = 0
+  let yieldTo = 0
   for (const o of w.vehicles) {
     if (o === v || !o.alive) continue
     const ox = o.x - v.x
     const oz = o.z - v.z
     const ahead = ox * fx + oz * fz
-    if (ahead < 0.5 || ahead > look) continue
     const side = Math.abs(ox * Math.cos(v.heading) - oz * Math.sin(v.heading))
-    if (side > def.wid * 0.95) continue
-    blocked = Math.max(blocked, 1 - ahead / look)
+
+    if (ahead > 0.5 && ahead <= look && side <= def.wid * 0.95) {
+      blocked = Math.max(blocked, 1 - ahead / look)
+    }
+
+    // Civilians get out of the way of anything running a siren.
+    if (!emergency && !v.chasing && o.sirenOn) {
+      const dist = Math.hypot(ox, oz)
+      if (dist < 34 && ahead < 6) yieldTo = Math.max(yieldTo, 1 - dist / 34)
+    }
+  }
+
+  if (yieldTo > 0) {
+    // Pull toward the kerb and slow down until they have gone past.
+    v.steer = clamp(v.steer + yieldTo * 0.55, -1, 1)
+    v.aiSpeedLimit = Math.min(v.aiSpeedLimit, 6)
+  } else if (!v.chasing && !emergency && v.aiSpeedLimit < 9) {
+    v.aiSpeedLimit = 11 + Math.random() * 9
   }
   if (!v.chasing) {
     const p = w.player
@@ -153,15 +172,17 @@ export function driveAI(w: World, v: Vehicle, dt: number) {
     }
   }
 
-  // Signals.
-  if (!v.chasing && !v.fleeing) {
+  // Signals — emergency units run them.
+  if (!v.chasing && !v.fleeing && !v.hasGoal) {
     const node = w.city.nodes[v.to]
     const toNode = Math.hypot(node.x - v.x, node.z - v.z)
     if (toNode < 16 && toNode > 5 && !isGreenFor(w, v.to, fx, fz)) blocked = Math.max(blocked, 0.9)
   }
 
-  limit *= 1 - blocked
+  // A responder with a siren pushes through rather than queueing.
+  limit *= 1 - blocked * (emergency ? 0.5 : 1)
   if (v.fleeing) limit *= 1.5
+  if (yieldTo > 0) limit = Math.min(limit, 6)
 
   const err2 = limit - v.speed
   if (err2 > 0.4) {
@@ -184,9 +205,7 @@ export function driveAI(w: World, v: Vehicle, dt: number) {
     }
     if (v.stuck > 5.6) {
       v.stuck = 0
-      v.to = v.chasing
-        ? pickNextNode(w, v.to, v.from, w.player.x, w.player.z)
-        : pickNextNode(w, v.to, v.from)
+      v.to = pickNextNode(w, v.to, v.from, goalX, goalZ)
     }
   } else v.stuck = 0
 }
@@ -272,8 +291,14 @@ export function resetVehicle(v: Vehicle, defIdx: number) {
   v.to = -1
   v.goal = -1
   v.stuck = 0
+  v.goalX = 0
+  v.goalZ = 0
+  v.hasGoal = false
   v.sirenOn = false
   v.sirenPhase = Math.random() * 6.28
+  v.rotor = Math.random() * 6.28
+  v.collective = 0.5
+  v.holdY = 0
   v.lightsOn = false
   v.fleeing = false
   v.chasing = false
@@ -320,6 +345,69 @@ function spawnParked(w: World): boolean {
   return false
 }
 
+/**
+ * Park a helicopter on a nearby pad and moor a couple of boats at the quay, so
+ * the air and the water are always reachable without hunting for them.
+ */
+function maintainSpecials(w: World) {
+  const p = w.player
+  let helis = 0
+  let boats = 0
+  for (const v of w.vehicles) {
+    if (!v.alive) continue
+    const domain = domainOf(VEHICLES[v.def])
+    if (domain === 'air' && v.role !== 'police') helis++
+    else if (domain === 'water') boats++
+  }
+
+  if (helis < 2) {
+    for (const pad of w.city.helipads) {
+      const d = Math.hypot(pad.x - p.x, pad.z - p.z)
+      if (d < 40 || d > 420) continue
+      let taken = false
+      for (const v of w.vehicles) {
+        if (v.alive && Math.hypot(v.x - pad.x, v.z - pad.z) < 26) {
+          taken = true
+          break
+        }
+      }
+      if (taken) continue
+      const slot = freeVehicle(w)
+      if (!slot) break
+      resetVehicle(slot, HELI_CIVILIAN)
+      slot.role = 'parked'
+      slot.x = pad.x
+      slot.z = pad.z
+      slot.y = 0
+      slot.heading = Math.random() * Math.PI * 2
+      break
+    }
+  }
+
+  if (boats < 3) {
+    for (const m of w.city.moorings) {
+      const d = Math.hypot(m.x - p.x, m.z - p.z)
+      if (d < 25 || d > 340) continue
+      let taken = false
+      for (const v of w.vehicles) {
+        if (v.alive && Math.hypot(v.x - m.x, v.z - m.z) < 22) {
+          taken = true
+          break
+        }
+      }
+      if (taken) continue
+      const slot = freeVehicle(w)
+      if (!slot) break
+      resetVehicle(slot, Math.random() < 0.65 ? BOAT_FAST : BOAT_HEAVY)
+      slot.role = 'parked'
+      slot.x = m.x
+      slot.z = m.z
+      slot.heading = m.heading
+      break
+    }
+  }
+}
+
 /** Keep the streets populated relative to the player, and run every car. */
 export function updateTraffic(w: World, dt: number) {
   const p = w.player
@@ -329,7 +417,9 @@ export function updateTraffic(w: World, dt: number) {
   for (const v of w.vehicles) {
     if (!v.alive) continue
     const d = Math.hypot(v.x - p.x, v.z - p.z)
-    const protectedCar = v.occupant === 'player' || v.role === 'mission' || v.id === p.inVehicle
+    const domain0 = domainOf(VEHICLES[v.def])
+    const protectedCar =
+      v.occupant === 'player' || v.role === 'mission' || v.id === p.inVehicle || domain0 !== 'road'
     if (!protectedCar && (d > DESPAWN || (v.exploded && v.burning <= 0 && d > 90))) {
       v.alive = false
       continue
@@ -339,10 +429,10 @@ export function updateTraffic(w: World, dt: number) {
       if (v.respawnT > 26 && d > 45) v.alive = false
     }
     if (v.role === 'traffic') traffic++
-    if (v.role === 'parked') parked++
+    if (v.role === 'parked' && domain0 === 'road') parked++
 
-    if (v.occupant === 'ai' && v.id !== p.inVehicle) driveAI(w, v, dt)
-    if (v.occupant !== 'player') stepVehicle(w, v, dt)
+    if (v.occupant === 'ai' && v.id !== p.inVehicle && domain0 === 'road') driveAI(w, v, dt)
+    if (v.occupant !== 'player') stepVehicleAny(w, v, dt)
   }
 
   // Pairwise separation — the fleet is small enough for a direct sweep.
@@ -354,12 +444,15 @@ export function updateTraffic(w: World, dt: number) {
       const b = list[j]
       if (!b.alive) continue
       if (Math.abs(a.x - b.x) > 12 || Math.abs(a.z - b.z) > 12) continue
+      if (Math.abs(a.y - b.y) > 3) continue // an overflight is not a collision
+      if (domainOf(VEHICLES[a.def]) === 'air' || domainOf(VEHICLES[b.def]) === 'air') continue
       collideVehicles(w, a, b)
     }
   }
 
   if (traffic < TARGET_TRAFFIC && Math.random() < 0.55) spawnTrafficCar(w)
   if (parked < TARGET_PARKED && Math.random() < 0.4) spawnParked(w)
+  if (Math.random() < 0.08) maintainSpecials(w)
 }
 
 /** Panic response when shots go off or a car explodes nearby. */

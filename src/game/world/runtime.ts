@@ -33,9 +33,18 @@ export interface Vehicle {
   from: number
   to: number
   goal: number
+  /** Fixed destination for dispatched vehicles (ambulances, fire, responders). */
+  goalX: number
+  goalZ: number
+  hasGoal: boolean
   stuck: number
   sirenOn: boolean
   sirenPhase: number
+  /** Aircraft: main rotor angle and collective (0.5 holds altitude). */
+  rotor: number
+  collective: number
+  /** Aircraft/boat AI: altitude or station to hold. */
+  holdY: number
   lightsOn: boolean
   aiSpeedLimit: number
   fleeing: boolean
@@ -45,6 +54,30 @@ export interface Vehicle {
 }
 
 export type PedState = 'walk' | 'idle' | 'flee' | 'combat' | 'dead' | 'stagger'
+
+/**
+ * Who shoots at whom. Civilians never fight; everyone else fights anyone from
+ * a different faction, which is what makes turf wars and police responses fall
+ * out of the same rule.
+ */
+export const enum Faction {
+  Civilian = 0,
+  Police = 1,
+  GangRed = 2,
+  GangBlue = 3,
+  GangGold = 4,
+  Enemy = 5,
+}
+
+export const FACTION_COUNT = 6
+
+/** Faction A shoots at faction B. */
+export const factionsHostile = (a: number, b: number) =>
+  a !== b && a !== Faction.Civilian && b !== Faction.Civilian
+
+/** Sentinel stored in `Ped.foe` when the target is the player. */
+export const FOE_PLAYER = -2
+export const FOE_NONE = -1
 
 export interface Ped {
   id: number
@@ -68,6 +101,11 @@ export interface Ped {
   hostile: boolean
   isCop: boolean
   mission: boolean
+  faction: number
+  armed: boolean
+  /** FOE_NONE, FOE_PLAYER, or the id of another ped. */
+  foe: number
+  retarget: number
   fireCd: number
   alertT: number
   deadT: number
@@ -187,10 +225,12 @@ const MAX_EXPLOSIONS = 12
 function makeVehicle(id: number): Vehicle {
   return {
     id, alive: false, def: 0, role: 'traffic', x: 0, y: 0, z: 0, vx: 0, vz: 0, vy: 0,
+    goalX: 0, goalZ: 0, hasGoal: false,
     heading: 0, speed: 0, steer: 0, throttle: 0, braking: 0, handbrake: false,
     wheelAngle: 0, wheelSpin: 0, roll: 0, pitch: 0, color: [1, 1, 1], health: 1000,
     burning: 0, exploded: false, occupant: 'none', from: -1, to: -1, goal: -1, stuck: 0,
-    sirenOn: false, sirenPhase: 0, lightsOn: false, aiSpeedLimit: 20, fleeing: false,
+    sirenOn: false, sirenPhase: 0, rotor: 0, collective: 0.5, holdY: 0,
+    lightsOn: false, aiSpeedLimit: 20, fleeing: false,
     chasing: false, missionTag: '', respawnT: 0,
   }
 }
@@ -199,8 +239,8 @@ function makePed(id: number): Ped {
   return {
     id, alive: false, x: 0, y: 0, z: 0, vx: 0, vz: 0, heading: 0, speed: 0, state: 'walk',
     health: 100, outfit: 0, skin: 0, anim: 0, blockX: 0, blockZ: 0, perim: 0, dir: 1,
-    hostile: false, isCop: false, mission: false, fireCd: 0, alertT: 0, deadT: 0,
-    fallen: 0, scale: 1,
+    hostile: false, isCop: false, mission: false, faction: 0, armed: false,
+    foe: -1, retarget: 0, fireCd: 0, alertT: 0, deadT: 0, fallen: 0, scale: 1,
   }
 }
 
@@ -224,6 +264,8 @@ export interface World {
   wanted: number
   wantedHeat: number
   wantedCool: number
+  /** How angry each faction is at the player; decays over time. */
+  gangAnger: Float32Array
   cam: { x: number; y: number; z: number; yaw: number; pitch: number; dist: number; shake: number; fov: number }
   stats: {
     kills: number
@@ -287,6 +329,7 @@ export function createWorld(city: CityData): World {
     wanted: 0,
     wantedHeat: 0,
     wantedCool: 0,
+    gangAnger: new Float32Array(FACTION_COUNT),
     cam: { x: 0, y: 12, z: 20, yaw: 0, pitch: -0.22, dist: 7.4, shake: 0, fov: 68 },
     stats: {
       kills: 0, pedsKilled: 0, copsKilled: 0, vehiclesDestroyed: 0, distance: 0,

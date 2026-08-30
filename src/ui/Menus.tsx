@@ -248,6 +248,13 @@ function SettingsPanel() {
       </div>
       <div className="setting">
         <div>
+          <label>Volumetric lights</label>
+          <div className="desc">Headlight and searchlight beams in the air.</div>
+        </div>
+        {seg('volumetricLights', [true, false], ['On', 'Off'])}
+      </div>
+      <div className="setting">
+        <div>
           <label>Field of view — {settings.fov}°</label>
         </div>
         {slider('fov', 55, 100, 1)}
@@ -343,15 +350,36 @@ const KEYS: [string, string][] = [
   ['Tab / Esc', 'Pause menu'],
 ]
 
+const AIR_KEYS: [string, string][] = [
+  ['W / S', 'Nose down / up — pitch to fly forward'],
+  ['A / D', 'Yaw and bank'],
+  ['Space', 'Climb'],
+  ['Ctrl / C', 'Descend'],
+  ['F', 'Board or leave — only on the ground'],
+]
+
 function ControlsPanel() {
   return (
-    <div className="keys">
-      {KEYS.map(([k, v]) => (
-        <div className="keyrow" key={k}>
-          <kbd>{k}</kbd>
-          <span>{v}</span>
-        </div>
-      ))}
+    <div>
+      <div className="keys">
+        {KEYS.map(([k, v]) => (
+          <div className="keyrow" key={k}>
+            <kbd>{k}</kbd>
+            <span>{v}</span>
+          </div>
+        ))}
+      </div>
+      <h3 style={{ fontSize: 13, letterSpacing: '0.2em', textTransform: 'uppercase', marginTop: 22 }}>
+        Helicopter
+      </h3>
+      <div className="keys">
+        {AIR_KEYS.map(([k, v]) => (
+          <div className="keyrow" key={k}>
+            <kbd>{k}</kbd>
+            <span>{v}</span>
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
@@ -367,7 +395,8 @@ function Garage() {
         <div className="card" key={v.name}>
           <h4>{v.name}</h4>
           <p>
-            {v.cls.toUpperCase()} · {Math.round(v.topSpeed * 3.6)} km/h top · {v.mass} kg
+            {v.cls.toUpperCase()} · {(v.domain ?? 'road').toUpperCase()} ·{' '}
+            {Math.round(v.topSpeed * 3.6)} km/h top · {v.mass} kg
             {v.emergency ? ` · ${v.emergency}` : ''}
             {v.rare ? ' · rare' : ''}
           </p>

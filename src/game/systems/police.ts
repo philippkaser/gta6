@@ -1,9 +1,11 @@
-import { POLICE_CRUISER, POLICE_INTERCEPTOR, VEHICLES } from '../defs'
+import { HELI_POLICE, POLICE_CRUISER, POLICE_INTERCEPTOR, VEHICLES, domainOf } from '../defs'
 import { nearestNode } from '../world/city'
 import { spawnPed } from './peds'
 import { resetVehicle } from './traffic'
-import { freeVehicle, type World } from '../world/runtime'
+import { freeVehicle, spawnTracer, type Vehicle, type World } from '../world/runtime'
 import { sfx, sirenSet } from '../audio'
+import { damagePlayer } from './peds'
+import { hasLineOfSight } from './collision'
 
 /** Heat required for each star. */
 const THRESHOLDS = [0, 90, 320, 780, 1600, 3000]
@@ -66,6 +68,68 @@ function spawnCruiser(w: World, stars: number) {
     return slot
   }
   return null
+}
+
+const angleDiff = (a: number, b: number) => {
+  let d = a - b
+  while (d > Math.PI) d -= Math.PI * 2
+  while (d < -Math.PI) d += Math.PI * 2
+  return d
+}
+
+/** The chopper holds a slow orbit overhead and keeps a light on the player. */
+function flyPursuit(w: World, v: Vehicle, dt: number) {
+  const p = w.player
+  const def = VEHICLES[v.def]
+
+  v.sirenPhase += dt
+  const orbit = w.time * 0.32
+  const radius = 34
+  const tx = p.x + Math.cos(orbit) * radius
+  const tz = p.z + Math.sin(orbit) * radius
+
+  const dx = tx - v.x
+  const dz = tz - v.z
+  const dist = Math.hypot(dx, dz)
+
+  const desired = Math.atan2(dx, dz)
+  v.steer = Math.max(-1, Math.min(1, angleDiff(desired, v.heading) * 1.6))
+  // Only pitch into the run once roughly pointed the right way.
+  const aligned = Math.max(0, Math.cos(angleDiff(desired, v.heading)))
+  v.throttle = Math.max(-1, Math.min(1, (dist - 8) * 0.07)) * aligned
+
+  const climbErr = v.holdY - v.y
+  v.collective = 0.5 + Math.max(-0.42, Math.min(0.5, climbErr * 0.1))
+
+  // Officers lean out and fire once the pursuit is serious.
+  if (w.wanted >= 4) {
+    v.respawnT -= dt
+    if (v.respawnT <= 0 && hasLineOfSight(w, v.x, v.y, v.z, p.x, p.y + 1.2, p.z)) {
+      v.respawnT = 0.5 + Math.random() * 0.5
+      spawnTracer(w, v.x, v.y - 1, v.z, p.x + (Math.random() - 0.5) * 3, p.y + 1, p.z + (Math.random() - 0.5) * 3)
+      if (Math.random() < 0.4) damagePlayer(w, 6)
+    }
+  }
+  void def
+}
+
+function spawnHelicopter(w: World) {
+  const slot = freeVehicle(w)
+  if (!slot) return null
+  const p = w.player
+  const a = Math.random() * Math.PI * 2
+  resetVehicle(slot, HELI_POLICE)
+  slot.role = 'police'
+  slot.occupant = 'ai'
+  slot.x = p.x + Math.cos(a) * 190
+  slot.z = p.z + Math.sin(a) * 190
+  slot.y = 62
+  slot.holdY = 44 + Math.random() * 10
+  slot.heading = a + Math.PI
+  slot.chasing = true
+  slot.sirenOn = true
+  slot.lightsOn = true
+  return slot
 }
 
 function spawnFootCop(w: World) {
@@ -135,9 +199,22 @@ export function updatePolice(w: World, dt: number) {
     if (footCops < wantFoot && Math.random() < dt * 1.4) spawnFootCop(w)
   }
 
+  // Air support from three stars up.
+  let heliCount = 0
+  for (const v of w.vehicles) {
+    if (v.alive && v.chasing && domainOf(VEHICLES[v.def]) === 'air') heliCount++
+  }
+  if (w.wanted >= 3 && heliCount < (w.wanted >= 5 ? 2 : 1) && !evading && Math.random() < dt * 0.5) {
+    spawnHelicopter(w)
+  }
+
   // Pursuit cars disgorge officers when they catch up.
   for (const v of w.vehicles) {
     if (!v.alive || !v.chasing) continue
+    if (domainOf(VEHICLES[v.def]) === 'air') {
+      flyPursuit(w, v, dt)
+      continue
+    }
     v.sirenPhase += dt
     const d = Math.hypot(v.x - p.x, v.z - p.z)
     v.aiSpeedLimit = 18 + w.wanted * 4 + (d > 90 ? 14 : 0)

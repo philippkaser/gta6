@@ -2,7 +2,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef } from 'react'
 import { MathUtils } from 'three'
 import { PLAYER } from '../game/config'
-import { WEAPONS } from '../game/defs'
+import { VEHICLES, WEAPONS, domainOf } from '../game/defs'
 import { onPickupCollected, playerContext, respawnPlayer, stepGame, type EngineCallbacks } from '../game/engine'
 import { getWorld } from '../game/world/runtime'
 import { pollInput, setSensitivity } from '../game/input'
@@ -128,7 +128,9 @@ export function GameLoop() {
         weatherLabel: ctx.weatherLabel,
         inVehicle: !!veh,
         vehicleName: veh ? store.vehicleName : '',
-        speedKph: veh ? Math.abs(veh.speed) * 3.6 : 0,
+        speedKph: veh ? Math.hypot(veh.vx, veh.vz) * 3.6 : 0,
+        altitude: veh ? veh.y : 0,
+        flying: !!veh && domainOf(VEHICLES[veh.def]) === 'air',
         gear: veh ? Math.max(1, Math.min(6, Math.floor(Math.abs(veh.speed) / 9) + 1)) : 1,
         vehicleHealth: veh ? Math.max(0, veh.health / 1500) : 1,
         weapon: p.weapon,

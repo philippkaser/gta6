@@ -336,6 +336,10 @@ export function PostFx() {
   const low = quality === 'low'
   const caOffset = useMemo(() => new Vector2(0.0007, 0.001), [])
 
+  // No SSAO here on purpose: this version of `postprocessing` shares one depth
+  // texture between the composer's input and output buffers, so an effect that
+  // samples depth while writing colour forms a framebuffer feedback loop
+  // (GL_INVALID_OPERATION). Contact darkening comes from the shadow map instead.
   const effects: JSX.Element[] = []
   if (bloomOn) {
     effects.push(

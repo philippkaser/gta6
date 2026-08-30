@@ -411,6 +411,8 @@ export function createWaterMaterial() {
         /* glsl */ `
         #include <begin_vertex>
         vec3 wp = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        // Mirrors waveHeight() in game/world/water.ts so boats ride the surface
+        // the player can actually see. Change both together.
         float amp = 0.22 + uWeather * 0.85;
         float h = 0.0;
         vec2 d1 = normalize(vec2(1.0, 0.4));
@@ -655,4 +657,54 @@ export function createParticleMaterial(additive: boolean) {
       }
     `,
   })
+}
+
+/* ------------------------------------------------------------ car damage */
+
+/**
+ * Patches a vehicle body material so a per-instance `aDamage` attribute crumples
+ * the panels. Purely vertex-side, so it costs nothing until a car takes a hit.
+ */
+export function applyDamageDeformation(mat: MeshStandardMaterial) {
+  mat.onBeforeCompile = (shader) => {
+    shareEnv(shader as unknown as Shader)
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         attribute float aDamage;
+         varying float vDamage;
+         ${GLSL_COMMON}`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        /* glsl */ `
+        #include <begin_vertex>
+        vDamage = aDamage;
+        if (aDamage > 0.001) {
+          // Crumple along the surface normal, biased to the panel that was hit.
+          float n = vnoise(position.xz * 3.1 + position.y * 2.3) - 0.5;
+          float n2 = vnoise(position.yz * 4.7 - position.x * 1.9) - 0.5;
+          float dent = (n * 0.7 + n2 * 0.3) * aDamage;
+          transformed += normal * dent * 0.42;
+          transformed.y -= aDamage * 0.05 * (0.5 + n);
+        }
+        `,
+      )
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\n varying float vDamage;')
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+         // Scuffed paint loses its clearcoat sheen.
+         roughnessFactor = mix(roughnessFactor, 0.85, clamp(vDamage * 1.4, 0.0, 1.0));`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         diffuseColor.rgb *= 1.0 - clamp(vDamage, 0.0, 1.0) * 0.35;`,
+      )
+  }
+  mat.customProgramCacheKey = () => 'nh-vehicle-damage'
+  return mat
 }

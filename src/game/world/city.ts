@@ -50,6 +50,10 @@ export interface CityData {
   nodes: RoadNode[]
   nodeIndex: Int32Array // GN*GN -> node index or -1
   spawns: { x: number; z: number }[]
+  /** Open ground large enough to land and take off from. */
+  helipads: { x: number; z: number }[]
+  /** Water within stepping distance of a quay, for moored boats. */
+  moorings: { x: number; z: number; heading: number }[]
   landmarks: { x: number; z: number; name: string; kind: number }[]
 }
 
@@ -342,6 +346,8 @@ export function buildCity(): CityData {
     nodes: [],
     nodeIndex: new Int32Array(GN * GN).fill(-1),
     spawns: [],
+    helipads: [],
+    moorings: [],
     landmarks: [],
   }
 
@@ -376,6 +382,46 @@ export function buildCity(): CityData {
       scale: 0.75,
       kind: 1,
     })
+  }
+
+  /* helipads: the airport apron plus every park with room to set down ------ */
+  for (let j = 0; j < GN; j++) {
+    for (let i = 0; i < GN; i++) {
+      const d = districts[j * GN + i]
+      // Only real open ground. Fixed coordinates would happily land in the bay.
+      if (d !== D.AIRPORT && d !== D.PARK) continue
+      if (d === D.PARK && (i * 7 + j * 13) % 3 !== 0) continue
+      const px = cellToWorld(i) + ROAD + BLOCK * 0.5
+      const pz = cellToWorld(j) + ROAD + BLOCK * 0.5
+      // Parks can carry trees; only keep pads with real clearance.
+      let clear = true
+      for (const b of city.buildings) {
+        if (b.y > 0) continue
+        if (Math.abs(b.x - px) < b.w / 2 + 6 && Math.abs(b.z - pz) < b.d / 2 + 6) {
+          clear = false
+          break
+        }
+      }
+      if (clear) city.helipads.push({ x: px, z: pz })
+    }
+  }
+
+  /* moorings: water cells that touch a built block ------------------------- */
+  for (let j = 1; j < GN - 1; j++) {
+    for (let i = 1; i < GN - 1; i++) {
+      if (districts[j * GN + i] !== D.WATER) continue
+      const neighbours: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+      for (const [di, dj] of neighbours) {
+        if (!isLand(i + di, j + dj)) continue
+        // Sit just off the quay, facing open water.
+        city.moorings.push({
+          x: cellToWorld(i) + CELL * 0.5 - di * CELL * 0.24,
+          z: cellToWorld(j) + CELL * 0.5 - dj * CELL * 0.24,
+          heading: Math.atan2(-di, -dj),
+        })
+        break
+      }
+    }
   }
 
   /* road graph ---------------------------------------------------------- */
@@ -548,24 +594,40 @@ export function nearestNode(city: CityData, x: number, z: number): number {
   return best
 }
 
-/** A drivable point of the road network, at least `minDist` from `awayFrom`. */
+/**
+ * A drivable point of the road network within [minDist, maxDist] of `awayFrom`.
+ *
+ * When nothing satisfies the band — a tight range in a sparse part of the map —
+ * this returns the node that misses it by the least, rather than an arbitrary
+ * one. The old fallback could answer a request for "12 to 60 metres" with a node
+ * over a kilometre away, which silently produced unreachable mission objectives
+ * and incidents nobody could respond to.
+ */
 export function randomRoadPoint(
   city: CityData,
   awayFrom?: { x: number; z: number },
   minDist = 0,
   maxDist = Infinity,
 ): { x: number; z: number } {
-  let fallback: RoadNode | null = null
+  let best: RoadNode | null = null
+  let bestMiss = Infinity
+
   for (let attempt = 0; attempt < 160; attempt++) {
     const n = city.nodes[(Math.random() * city.nodes.length) | 0]
     if (!n || !n.links.length) continue
-    fallback = n
-    if (awayFrom) {
-      const d = Math.hypot(n.x - awayFrom.x, n.z - awayFrom.z)
-      if (d < minDist || d > maxDist) continue
+    if (!awayFrom) return { x: n.x, z: n.z }
+
+    const d = Math.hypot(n.x - awayFrom.x, n.z - awayFrom.z)
+    if (d >= minDist && d <= maxDist) return { x: n.x, z: n.z }
+
+    const miss = d < minDist ? minDist - d : d - maxDist
+    if (miss < bestMiss) {
+      bestMiss = miss
+      best = n
     }
-    return { x: n.x, z: n.z }
   }
-  const n = fallback ?? city.nodes.find((v) => v.links.length)!
-  return { x: n.x, z: n.z }
+
+  if (best) return { x: best.x, z: best.z }
+  const any = city.nodes.find((v) => v.links.length)!
+  return { x: any.x, z: any.z }
 }

@@ -28,10 +28,100 @@ export interface CarGeometry {
   taillightOffsets: [number, number, number][]
   wheelOffsets: [number, number, number][]
   wheelRadius: number
+  /** Rotor hubs, for rotorcraft only. */
+  rotorMain?: [number, number, number]
+  rotorTail?: [number, number, number]
+  rotorSpan?: number
 }
 
-/** Build a car silhouette out of stacked boxes, shaped by the archetype. */
+/** Rotor discs are shared across archetypes and scaled per aircraft. */
+export function buildRotor(blades: number, span: number): BufferGeometry {
+  const parts: BufferGeometry[] = []
+  parts.push(place(new CylinderGeometry(0.13, 0.13, 0.34, 8), 0, 0, 0))
+  for (let i = 0; i < blades; i++) {
+    const blade = new BoxGeometry(0.17, 0.035, span)
+    place(blade, 0, 0, span * 0.5)
+    blade.applyMatrix4(m.makeRotationY((i / blades) * Math.PI * 2))
+    parts.push(blade)
+  }
+  return merge(parts)
+}
+
+/** Rotorcraft: fuselage, glazed nose, tail boom and landing skids. */
+function buildHelicopter(def: VehicleDef): CarGeometry {
+  const L = def.len
+  const W = def.wid
+  const H = def.hgt
+  const body: BufferGeometry[] = []
+  const trim: BufferGeometry[] = []
+
+  const bodyY = 1.15
+  body.push(place(new BoxGeometry(W, H, L * 0.44), 0, bodyY, L * 0.04))
+  body.push(place(new BoxGeometry(W * 0.82, H * 0.78, L * 0.16), 0, bodyY - H * 0.06, L * 0.3))
+  // Tail boom and fin.
+  body.push(place(new BoxGeometry(W * 0.26, H * 0.3, L * 0.5), 0, bodyY + H * 0.16, -L * 0.42))
+  body.push(place(new BoxGeometry(W * 0.1, H * 0.85, L * 0.1), 0, bodyY + H * 0.62, -L * 0.62))
+  body.push(place(new BoxGeometry(W * 0.5, H * 0.1, L * 0.07), 0, bodyY + H * 0.3, -L * 0.58))
+  // Rotor mast.
+  body.push(place(new BoxGeometry(0.22, 0.5, 0.22), 0, bodyY + H * 0.62, L * 0.02))
+
+  // Glazed cockpit bubble.
+  trim.push(place(new BoxGeometry(W * 0.86, H * 0.62, L * 0.2), 0, bodyY + H * 0.06, L * 0.26))
+  trim.push(place(new BoxGeometry(W * 1.005, H * 0.34, L * 0.3), 0, bodyY + H * 0.14, L * 0.02))
+  // Skids.
+  for (const sx of [W * 0.42, -W * 0.42]) {
+    trim.push(place(new CylinderGeometry(0.07, 0.07, L * 0.46, 6), sx, 0.12, 0, 0, 0, Math.PI / 2))
+    trim.push(place(new BoxGeometry(0.09, 0.62, 0.09), sx, 0.45, L * 0.14))
+    trim.push(place(new BoxGeometry(0.09, 0.62, 0.09), sx, 0.45, -L * 0.14))
+  }
+
+  return {
+    body: merge(body),
+    trim: merge(trim),
+    headlightOffsets: [[0, bodyY - H * 0.3, L * 0.36]],
+    taillightOffsets: [[0, bodyY + H * 0.9, -L * 0.62]],
+    wheelOffsets: [],
+    wheelRadius: def.wheelR,
+    rotorMain: [0, bodyY + H * 0.86, L * 0.02],
+    rotorTail: [W * 0.16, bodyY + H * 0.32, -L * 0.64],
+    rotorSpan: L * 0.62,
+  }
+}
+
+/** Planing hull with a raked bow and a small wheelhouse. */
+function buildBoat(def: VehicleDef): CarGeometry {
+  const L = def.len
+  const W = def.wid
+  const H = def.hgt
+  const body: BufferGeometry[] = []
+  const trim: BufferGeometry[] = []
+
+  body.push(place(new BoxGeometry(W, H, L * 0.72), 0, 0, -L * 0.06))
+  body.push(place(new BoxGeometry(W * 0.72, H * 0.9, L * 0.2), 0, H * 0.06, L * 0.4))
+  body.push(place(new BoxGeometry(W * 0.4, H * 0.8, L * 0.12), 0, H * 0.12, L * 0.52))
+  // Deck and wheelhouse.
+  body.push(place(new BoxGeometry(W * 0.94, H * 0.14, L * 0.8), 0, H * 0.52, -L * 0.04))
+  body.push(place(new BoxGeometry(W * 0.6, def.roof, L * def.cabin), 0, H * 0.55 + def.roof * 0.5, -L * 0.12))
+
+  trim.push(place(new BoxGeometry(W * 0.61, def.roof * 0.55, L * def.cabin * 0.92), 0, H * 0.58 + def.roof * 0.5, -L * 0.1))
+  trim.push(place(new BoxGeometry(W * 1.01, H * 0.16, L * 0.74), 0, H * 0.44, -L * 0.05))
+  trim.push(place(new BoxGeometry(0.12, 0.9, 0.12), 0, H * 0.55 + def.roof, -L * 0.34))
+
+  return {
+    body: merge(body),
+    trim: merge(trim),
+    headlightOffsets: [[0, H * 0.6, L * 0.52]],
+    taillightOffsets: [[0, H * 0.6, -L * 0.42]],
+    wheelOffsets: [],
+    wheelRadius: def.wheelR,
+  }
+}
+
+/** Build a vehicle silhouette out of stacked boxes, shaped by the archetype. */
 export function buildCar(def: VehicleDef): CarGeometry {
+  if (def.domain === 'air') return buildHelicopter(def)
+  if (def.domain === 'water') return buildBoat(def)
+
   const L = def.len
   const W = def.wid
   const H = def.hgt

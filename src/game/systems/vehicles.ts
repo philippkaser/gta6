@@ -1,5 +1,7 @@
-import { VEHICLES } from '../defs'
+import { VEHICLES, domainOf } from '../defs'
 import { resolveCircle } from './collision'
+import { overWater } from '../world/city'
+import { seaLevelAt } from '../world/water'
 import { spawnParticle, type Vehicle, type World } from '../world/runtime'
 import { GRAVITY } from '../config'
 import { sfx } from '../audio'
@@ -256,5 +258,180 @@ export function explodeVehicle(w: World, v: Vehicle) {
       o.vz += ((o.z - v.z) / (d || 1)) * 14 * f
       o.vy += 5 * f
     }
+  }
+}
+
+/* ------------------------------------------------------------------ flight */
+
+/**
+ * Arcade rotorcraft. Collective sets climb, nose pitch converts to forward
+ * thrust, yaw is direct. Buildings are only solid above the current altitude,
+ * so flying over the city works with the same footprint collision the cars use.
+ */
+export function stepAircraft(w: World, v: Vehicle, dt: number) {
+  const def = VEHICLES[v.def]
+  const grounded = v.y <= 0.05
+
+  if (v.exploded) {
+    // Autorotate into the ground, hard.
+    v.vy -= GRAVITY * dt
+    v.y = Math.max(0, v.y + v.vy * dt)
+    v.x += v.vx * dt
+    v.z += v.vz * dt
+    v.heading += dt * 3.4
+    v.roll += dt * 1.6
+    v.rotor += dt * 6
+    if (v.y <= 0) explodeVehicle(w, v)
+    return
+  }
+
+  // Collective: 0.5 hovers, the extremes climb and sink.
+  const lift = (v.collective - 0.5) * 2 * def.power
+  v.vy += lift * dt
+  v.vy -= v.vy * 1.6 * dt
+  if (grounded && lift <= 0) v.vy = Math.max(0, v.vy)
+
+  // Nose attitude drives translation.
+  const targetPitch = clamp(-v.throttle, -1, 1) * 0.42
+  const targetRoll = clamp(-v.steer, -1, 1) * 0.46
+  v.pitch += (targetPitch - v.pitch) * Math.min(1, dt * 2.6)
+  v.roll += (targetRoll - v.roll) * Math.min(1, dt * 2.6)
+
+  if (!grounded) {
+    v.heading += v.steer * def.grip * dt
+    const thrust = -Math.sin(v.pitch) * def.power * 1.5
+    v.vx += Math.sin(v.heading) * thrust * dt
+    v.vz += Math.cos(v.heading) * thrust * dt
+    // Bank slip gives a little lateral drift, which reads as real flying.
+    v.vx += Math.cos(v.heading) * Math.sin(v.roll) * def.power * 0.35 * dt
+    v.vz += -Math.sin(v.heading) * Math.sin(v.roll) * def.power * 0.35 * dt
+  }
+
+  const drag = grounded ? 2.6 : 0.34
+  v.vx -= v.vx * drag * dt
+  v.vz -= v.vz * drag * dt
+
+  const speed = Math.hypot(v.vx, v.vz)
+  if (speed > def.topSpeed) {
+    const k = def.topSpeed / speed
+    v.vx *= k
+    v.vz *= k
+  }
+
+  v.x += v.vx * dt
+  v.y += v.vy * dt
+  v.z += v.vz * dt
+  v.speed = v.vx * Math.sin(v.heading) + v.vz * Math.cos(v.heading)
+  v.rotor += dt * (grounded && v.collective < 0.52 ? 14 : 34)
+
+  if (v.y <= 0) {
+    v.y = 0
+    if (v.vy < -7) damageVehicle(w, v, Math.abs(v.vy) * 26)
+    v.vy = 0
+    v.pitch *= 0.5
+    v.roll *= 0.5
+  }
+
+  // Only buildings taller than us are in the way.
+  const p = resolveCircle(w.city, v.x, v.z, def.wid * 0.9, v.y + def.hgt * 0.5)
+  if (p.hit) {
+    v.x = p.x
+    v.z = p.z
+    const vn = v.vx * p.nx + v.vz * p.nz
+    if (vn < 0) {
+      damageVehicle(w, v, Math.abs(vn) * 34)
+      v.vx -= vn * p.nx * 1.4
+      v.vz -= vn * p.nz * 1.4
+      if (v.occupant === 'player') w.cam.shake = Math.min(1.6, w.cam.shake + 0.5)
+    }
+  }
+
+  if (v.burning > 0) {
+    v.burning -= dt
+    v.health -= dt * 30
+    spawnParticle(w, v.x, v.y + 1, v.z, (Math.random() - 0.5) * 2, 1.4, (Math.random() - 0.5) * 2,
+      1.1, 1.1, 1, 0.24, 0.24, 0.26, 0.8, -0.5)
+    if (v.health <= 0 && !v.exploded) explodeVehicle(w, v)
+  }
+}
+
+/* -------------------------------------------------------------------- boat */
+
+/** Boats ride the wave field and bog down the moment they touch land. */
+export function stepBoat(w: World, v: Vehicle, dt: number) {
+  const def = VEHICLES[v.def]
+  const afloat = overWater(w.city, v.x, v.z)
+
+  const fx = Math.sin(v.heading)
+  const fz = Math.cos(v.heading)
+  let vf = v.vx * fx + v.vz * fz
+
+  if (afloat && !v.exploded) {
+    vf += clamp(v.throttle, -1, 1) * def.power * (1 - clamp(Math.abs(vf) / def.topSpeed, 0, 1)) * dt
+    if (v.braking > 0) vf -= Math.sign(vf) * Math.min(Math.abs(vf), def.brake * v.braking * dt)
+    // Hulls turn with water flowing over the rudder, so only under way.
+    v.heading += v.steer * def.grip * clamp(Math.abs(vf) / 9, 0, 1) * dt
+  }
+
+  vf -= vf * (afloat ? 0.55 : 5.5) * dt
+  v.speed = vf
+
+  // Hulls slide sideways far more than tyres do.
+  const rx = Math.cos(v.heading)
+  const rz = -Math.sin(v.heading)
+  let vr = v.vx * rx + v.vz * rz
+  vr -= vr * 1.5 * dt
+
+  v.vx = fx * vf + rx * vr
+  v.vz = fz * vf + rz * vr
+  v.x += v.vx * dt
+  v.z += v.vz * dt
+
+  v.y = seaLevelAt(v.x, v.z, w.time, w.weather) + def.hgt * 0.15
+  // Ride the wave slope instead of sitting flat on it.
+  const ahead = seaLevelAt(v.x + fx * def.len * 0.5, v.z + fz * def.len * 0.5, w.time, w.weather)
+  const behind = seaLevelAt(v.x - fx * def.len * 0.5, v.z - fz * def.len * 0.5, w.time, w.weather)
+  v.pitch += (Math.atan2(behind - ahead, def.len) - v.pitch) * Math.min(1, dt * 4)
+  const port = seaLevelAt(v.x + rx * def.wid * 0.5, v.z + rz * def.wid * 0.5, w.time, w.weather)
+  const starboard = seaLevelAt(v.x - rx * def.wid * 0.5, v.z - rz * def.wid * 0.5, w.time, w.weather)
+  v.roll += (Math.atan2(port - starboard, def.wid) - v.roll) * Math.min(1, dt * 4)
+
+  if (afloat && Math.abs(vf) > 3 && Math.random() < Math.abs(vf) * 0.06) {
+    const wake = 0.6 + Math.random() * 0.5
+    spawnParticle(w, v.x - fx * def.len * 0.5, v.y, v.z - fz * def.len * 0.5,
+      (Math.random() - 0.5) * 2 - fx * 1.5, 0.7 + Math.random(), (Math.random() - 0.5) * 2 - fz * 1.5,
+      wake, 0.5 + Math.random() * 0.5, 1, 0.86, 0.92, 0.98, 1.4, 1.2)
+  }
+
+  const p = resolveCircle(w.city, v.x, v.z, def.wid * 0.55)
+  if (p.hit) {
+    v.x = p.x
+    v.z = p.z
+    const vn = v.vx * p.nx + v.vz * p.nz
+    if (vn < 0) {
+      damageVehicle(w, v, Math.abs(vn) * 12)
+      v.vx -= vn * p.nx * 1.2
+      v.vz -= vn * p.nz * 1.2
+    }
+  }
+
+  if (v.burning > 0) {
+    v.burning -= dt
+    v.health -= dt * 26
+    if (v.health <= 0 && !v.exploded) explodeVehicle(w, v)
+  }
+}
+
+/** Dispatch a vehicle to the physics model its domain calls for. */
+export function stepVehicleAny(w: World, v: Vehicle, dt: number) {
+  switch (domainOf(VEHICLES[v.def])) {
+    case 'air':
+      stepAircraft(w, v, dt)
+      break
+    case 'water':
+      stepBoat(w, v, dt)
+      break
+    default:
+      stepVehicle(w, v, dt)
   }
 }

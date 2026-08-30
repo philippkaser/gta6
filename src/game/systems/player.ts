@@ -1,9 +1,9 @@
 import { GRAVITY, PLAYER } from '../config'
-import { VEHICLES, WEAPONS } from '../defs'
+import { VEHICLES, WEAPONS, domainOf } from '../defs'
 import { input, keyPressed } from '../input'
 import { resolveCircle, rayCity } from './collision'
 import { settleRecoil, updateWeapon } from './combat'
-import { stepVehicle } from './vehicles'
+import { stepVehicleAny } from './vehicles'
 import { damagePlayer } from './peds'
 import { engineStart, engineStop, engineUpdate, sfx, sirenSet, sirenUpdate } from '../audio'
 import type { World } from '../world/runtime'
@@ -107,12 +107,13 @@ function updateCamera(w: World, dt: number) {
   const v = driving ? w.vehicles[p.inVehicle] : null
   const def = v ? VEHICLES[v.def] : null
 
-  let targetDist = driving ? 6.4 + (def ? def.len * 0.55 : 0) : p.aiming ? 2.6 : 5.9
+  const flying = !!def && domainOf(def) === 'air'
+  let targetDist = driving ? (flying ? 13 : 6.4) + (def ? def.len * 0.55 : 0) : p.aiming ? 2.6 : 5.9
   if (driving && v) targetDist += Math.min(3.4, Math.abs(v.speed) * 0.085)
   cam.dist += (targetDist - cam.dist) * Math.min(1, dt * 5)
 
   const tx = driving && v ? v.x : p.x
-  const ty = (driving && v ? v.y + 1.5 : p.y + (p.crouching ? 1.1 : 1.55))
+  const ty = driving && v ? v.y + (flying ? 2.6 : 1.5) : p.y + (p.crouching ? 1.1 : 1.55)
   const tz = driving && v ? v.z : p.z
 
   const cp = Math.cos(cam.pitch)
@@ -237,7 +238,10 @@ export function updatePlayer(w: World, dt: number, ev?: PlayerEvents) {
   }
 
   if (keyPressed('KeyF')) {
-    if (p.inVehicle >= 0) exitVehicle(w, ev)
+    const current = p.inVehicle >= 0 ? w.vehicles[p.inVehicle] : null
+    if (current && domainOf(VEHICLES[current.def]) === 'air' && current.y > 2.5) {
+      // No skydiving out of a hovering helicopter.
+    } else if (p.inVehicle >= 0) exitVehicle(w, ev)
     else {
       const id = nearestEnterableVehicle(w)
       if (id >= 0) enterVehicle(w, id, ev)
@@ -251,25 +255,40 @@ export function updatePlayer(w: World, dt: number, ev?: PlayerEvents) {
       engineStop()
     } else {
       const def = VEHICLES[v.def]
-      v.throttle = input.forward
-      v.braking = input.forward < -0.05 && v.speed > 1 ? 1 : 0
-      v.steer = input.right
-      v.handbrake = input.handbrake
-      if (input.handbrake) v.braking = Math.max(v.braking, 0.55)
+      const domain = domainOf(def)
+
+      if (domain === 'air') {
+        // Nose pitch translates, stick yaws and banks, collective climbs.
+        v.throttle = input.forward
+        v.steer = input.right
+        const climb = (input.jump ? 1 : 0) - (input.crouch ? 1 : 0)
+        const target = 0.5 + climb * 0.5
+        v.collective += (target - v.collective) * Math.min(1, dt * 4.5)
+        v.braking = 0
+        v.handbrake = false
+      } else {
+        v.throttle = input.forward
+        v.braking = input.forward < -0.05 && v.speed > 1 ? 1 : 0
+        v.steer = input.right
+        v.handbrake = domain === 'road' && input.handbrake
+        if (v.handbrake) v.braking = Math.max(v.braking, 0.55)
+      }
       if (v.exploded) {
         damagePlayer(w, dt * 55)
         if (Math.random() < dt * 0.9) exitVehicle(w, ev)
       }
 
-      stepVehicle(w, v, dt)
+      stepVehicleAny(w, v, dt)
       p.x = v.x
       p.z = v.z
       p.y = v.y
       p.vx = v.vx
       p.vz = v.vz
 
-      const rpm = clamp(Math.abs(v.speed) / def.topSpeed, 0, 1)
-      engineUpdate(0.12 + rpm * 0.88, Math.abs(v.throttle), def.mass > 2500)
+      const rpm = domain === 'air'
+        ? 0.55 + v.collective * 0.45
+        : clamp(Math.abs(v.speed) / def.topSpeed, 0, 1)
+      engineUpdate(0.12 + rpm * 0.88, Math.abs(v.throttle), def.mass > 2500 || domain === 'air')
       w.stats.distance += Math.abs(v.speed) * dt
       w.stats.topSpeed = Math.max(w.stats.topSpeed, Math.abs(v.speed) * 3.6)
       if (v.y > 0.3) {

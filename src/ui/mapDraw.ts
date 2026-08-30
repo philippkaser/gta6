@@ -1,5 +1,5 @@
 import { BLOCK, CELL, D, GN, HALF, ROAD, cellToWorld } from '../game/config'
-import { VEHICLES } from '../game/defs'
+import { VEHICLES, domainOf } from '../game/defs'
 import type { World } from '../game/world/runtime'
 
 const DISTRICT_FILL: Record<number, string> = {
@@ -122,8 +122,22 @@ export function renderMap(ctx: CanvasRenderingContext2D, w: World, view: MapView
 
   for (const v of w.vehicles) {
     if (!v.alive || v.id === w.player.inVehicle) continue
+    const domain = domainOf(VEHICLES[v.def])
+    if (domain === 'air') {
+      // Aircraft get a ring so they read as "above you", not "in your way".
+      const [px, pz] = project(v.x, v.z)
+      if (px > -12 && pz > -12 && px < size + 12 && pz < size + 12) {
+        ctx.strokeStyle = v.chasing ? '#4aa8ff' : '#cfe4ff'
+        ctx.lineWidth = 1.6
+        ctx.beginPath()
+        ctx.arc(px, pz, 4.2, 0, Math.PI * 2)
+        ctx.stroke()
+      }
+      continue
+    }
     if (v.chasing) dot(v.x, v.z, 2.6, '#4aa8ff', true)
-    else if (v.role === 'mission') dot(v.x, v.z, 2.6, '#ff4d4d', true)
+    else if (v.role === 'mission') dot(v.x, v.z, 2.6, '#ff8a3d', true)
+    else if (domain === 'water') dot(v.x, v.z, 2.2, '#6fe8d0')
     else if (scale > 0.25) dot(v.x, v.z, 1.6, 'rgba(210,220,240,0.55)')
   }
 
@@ -155,7 +169,6 @@ export function renderMap(ctx: CanvasRenderingContext2D, w: World, view: MapView
   ctx.restore()
   ctx.shadowBlur = 0
 
-  void VEHICLES
 }
 
 /** North indicator + wanted-level ring for the round minimap. */

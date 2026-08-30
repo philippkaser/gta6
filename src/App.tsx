@@ -6,12 +6,13 @@ import { Ground, Lighting, Ocean, Seabed, SkyDome, SkyEnvironment } from './comp
 import { CityMeshes } from './components/City'
 import { PedMeshes, PlayerAvatar, VehicleMeshes } from './components/Actors'
 import { ExplosionFx, MarkerFx, ParticleFx, PickupFx, PostFx, TracerFx } from './components/Effects'
+import { LightCones } from './components/Volumetrics'
 import { HUD } from './ui/HUD'
 import { ControlsScreen, PauseMenu, ShopScreen, TitleScreen } from './ui/Menus'
 import { buildCity, randomRoadPoint } from './game/world/city'
 import { sidewalkNear } from './game/systems/collision'
 import { createWorld, getWorld, hasWorld } from './game/world/runtime'
-import { seedCollectibles, seedPickups, seedWeapons } from './game/engine'
+import { resetSystems, seedCollectibles, seedPickups, seedWeapons } from './game/engine'
 import { refreshWorldMarkers } from './game/systems/missions'
 import { attachInput, exitPointerLock, onKey, requestPointerLock } from './game/input'
 import { initAudio, resumeAudio, setStation, setTrackListener, setVolumes, sfx } from './game/audio'
@@ -36,6 +37,7 @@ export default function App() {
       step(0.55)
       await new Promise((r) => setTimeout(r, 30))
       const w = createWorld(city)
+      resetSystems(w)
 
       const save = loadGame()
       const collected = save?.sigils ?? []
@@ -189,6 +191,7 @@ export default function App() {
           <ParticleFx />
           <TracerFx />
           <ExplosionFx />
+          <LightCones />
           <PostFx />
         </Canvas>
       )}

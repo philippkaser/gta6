@@ -21,6 +21,7 @@ export interface Settings {
   motionBlur: boolean
   showMinimap: boolean
   bloom: boolean
+  volumetricLights: boolean
   hudScale: number
 }
 
@@ -35,6 +36,7 @@ const DEFAULT_SETTINGS: Settings = {
   motionBlur: true,
   showMinimap: true,
   bloom: true,
+  volumetricLights: true,
   hudScale: 1,
 }
 
@@ -64,6 +66,8 @@ interface GameStore {
   speedKph: number
   gear: number
   vehicleHealth: number
+  altitude: number
+  flying: boolean
 
   weapon: number
   clip: number
@@ -125,6 +129,8 @@ export const useGame = create<GameStore>((set, get) => ({
   speedKph: 0,
   gear: 1,
   vehicleHealth: 1,
+  altitude: 0,
+  flying: false,
 
   weapon: 2,
   clip: 15,

@@ -190,7 +190,11 @@ export function HUD() {
           <div className="chip speedo">
             <span className="speed-val">{Math.round(s.speedKph)}</span>
             <span className="speed-unit">KM/H</span>
-            <span className="gear">G{s.gear}</span>
+            {s.flying ? (
+              <span className="gear">{Math.round(s.altitude)} m</span>
+            ) : (
+              <span className="gear">G{s.gear}</span>
+            )}
           </div>
         )}
         <div className="chip weapon-card">

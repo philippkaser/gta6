@@ -1,8 +1,12 @@
 /** Static content tables: vehicles, weapons, pedestrians, radio, missions. */
 
+export type VehicleDomain = 'road' | 'air' | 'water'
+
 export interface VehicleDef {
   name: string
-  cls: 'compact' | 'sedan' | 'sports' | 'super' | 'muscle' | 'suv' | 'van' | 'truck' | 'bus' | 'bike' | 'service'
+  cls: 'compact' | 'sedan' | 'sports' | 'super' | 'muscle' | 'suv' | 'van' | 'truck' | 'bus' | 'bike' | 'service' | 'heli' | 'boat'
+  /** Where it can travel. Drives the physics model that steps it. */
+  domain?: VehicleDomain
   len: number
   wid: number
   hgt: number
@@ -38,7 +42,22 @@ export const VEHICLES: VehicleDef[] = [
   { name: 'Interceptor V', cls: 'sports', len: 4.6, wid: 2.0, hgt: 0.64, cabin: 0.38, roof: 0.46, power: 19, brake: 25, topSpeed: 74, grip: 9.6, mass: 1400, health: 1500, wheelR: 0.36, wheelInset: 0.04, emergency: 'police', price: 0 },
   { name: 'Medivac', cls: 'service', len: 5.6, wid: 2.2, hgt: 1.3, cabin: 0.26, roof: 0.95, power: 10, brake: 17, topSpeed: 42, grip: 5.6, mass: 3000, health: 1800, wheelR: 0.42, wheelInset: 0.1, emergency: 'medic', price: 0 },
   { name: 'Pyre Engine', cls: 'service', len: 7.6, wid: 2.6, hgt: 1.6, cabin: 0.26, roof: 1.1, power: 8, brake: 14, topSpeed: 34, grip: 4.8, mass: 8000, health: 3200, wheelR: 0.52, wheelInset: 0.12, emergency: 'fire', price: 0 },
+
+  // ---- air. `power` is climb authority, `grip` is yaw rate, `topSpeed` is level flight.
+  { name: 'Skylift', cls: 'heli', domain: 'air', len: 9.2, wid: 2.4, hgt: 1.9, cabin: 0.42, roof: 0.5, power: 15, brake: 10, topSpeed: 52, grip: 1.5, mass: 2600, health: 1400, wheelR: 0.3, wheelInset: 0.4, rare: true, price: 480000 },
+  { name: 'Vulture PD', cls: 'heli', domain: 'air', len: 9.6, wid: 2.5, hgt: 2.0, cabin: 0.4, roof: 0.5, power: 17, brake: 10, topSpeed: 58, grip: 1.7, mass: 2800, health: 1700, wheelR: 0.3, wheelInset: 0.4, emergency: 'police', price: 0 },
+
+  // ---- water
+  { name: 'Seabreeze', cls: 'boat', domain: 'water', len: 6.4, wid: 2.2, hgt: 0.9, cabin: 0.3, roof: 0.55, power: 9, brake: 6, topSpeed: 34, grip: 2.6, mass: 1800, health: 1000, wheelR: 0.2, wheelInset: 0.6, price: 92000 },
+  { name: 'Harbour Runner', cls: 'boat', domain: 'water', len: 9.0, wid: 3.0, hgt: 1.3, cabin: 0.34, roof: 0.9, power: 6.5, brake: 5, topSpeed: 24, grip: 1.9, mass: 4200, health: 1600, wheelR: 0.2, wheelInset: 0.6, price: 138000 },
 ]
+
+export const HELI_CIVILIAN = 16
+export const HELI_POLICE = 17
+export const BOAT_FAST = 18
+export const BOAT_HEAVY = 19
+
+export const domainOf = (def: VehicleDef): VehicleDomain => def.domain ?? 'road'
 
 export const POLICE_CRUISER = 12
 export const POLICE_INTERCEPTOR = 13

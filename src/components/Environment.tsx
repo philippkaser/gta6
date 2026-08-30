@@ -118,8 +118,10 @@ export function Lighting() {
   const headB = useRef<SpotLight>(null)
   const scene = useThree((s) => s.scene)
   const quality = useGame((s) => s.settings.quality)
-  const shadowSize = quality === 'ultra' ? 3072 : quality === 'high' ? 2048 : quality === 'medium' ? 1024 : 512
-  const shadowRange = quality === 'low' ? 70 : quality === 'medium' ? 95 : 130
+  const shadowSize = quality === 'ultra' ? 4096 : quality === 'high' ? 3072 : quality === 'medium' ? 1536 : 768
+  // A tighter frustum means smaller shadow texels, which is what makes contact
+  // shading read at ground level.
+  const shadowRange = quality === 'low' ? 55 : quality === 'medium' ? 70 : quality === 'ultra' ? 100 : 85
 
   useMemo(() => {
     scene.fog = new Fog(0x8899aa, 60, 900)
@@ -203,8 +205,8 @@ export function Lighting() {
         intensity={2.4}
         shadow-mapSize-width={shadowSize}
         shadow-mapSize-height={shadowSize}
-        shadow-bias={-0.0006}
-        shadow-normalBias={0.045}
+        shadow-bias={-0.00035}
+        shadow-normalBias={0.028}
       />
       <directionalLight ref={moonRef} intensity={0.25} color={0x93a8dd} />
       <spotLight

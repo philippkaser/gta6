@@ -1,12 +1,13 @@
 import { useFrame } from '@react-three/fiber'
 import { useMemo, useRef } from 'react'
 import {
-  BoxGeometry, Color, CylinderGeometry, Group, InstancedMesh, Matrix4, MeshPhysicalMaterial,
-  MeshStandardMaterial, Object3D,
+  BoxGeometry, Color, CylinderGeometry, Group, InstancedBufferAttribute, InstancedMesh, Matrix4,
+  MeshPhysicalMaterial, MeshStandardMaterial, Object3D,
 } from 'three'
-import { VEHICLES, WEAPONS } from '../game/defs'
+import { VEHICLES, WEAPONS, domainOf } from '../game/defs'
 import { getWorld } from '../game/world/runtime'
-import { buildCar, buildPedRig } from '../three/geometry'
+import { buildCar, buildPedRig, buildRotor } from '../three/geometry'
+import { applyDamageDeformation } from '../three/materials'
 
 const dummy = new Object3D()
 const dummy2 = new Object3D()
@@ -17,18 +18,28 @@ const matB = new Matrix4()
 const PER_ARCHETYPE = 26
 const MAX_WHEELS = 108 * 4
 const MAX_LIGHTS = 108 * 2
+const MAX_ROTORS = 8
 
 /* ---------------------------------------------------------------- vehicles */
 
 export function VehicleMeshes() {
   const world = getWorld()
 
-  const geos = useMemo(() => VEHICLES.map((d) => buildCar(d)), [])
+  const geos = useMemo(() => {
+    const built = VEHICLES.map((d) => buildCar(d))
+    // Each archetype gets its own instanced damage buffer.
+    for (const g of built) {
+      g.body.setAttribute('aDamage', new InstancedBufferAttribute(new Float32Array(PER_ARCHETYPE), 1))
+    }
+    return built
+  }, [])
   const paintMat = useMemo(
     () =>
-      new MeshPhysicalMaterial({
-        color: 0xffffff, metalness: 0.55, roughness: 0.3, clearcoat: 0.9, clearcoatRoughness: 0.14,
-      }),
+      applyDamageDeformation(
+        new MeshPhysicalMaterial({
+          color: 0xffffff, metalness: 0.55, roughness: 0.3, clearcoat: 0.9, clearcoatRoughness: 0.14,
+        }),
+      ),
     [],
   )
   const trimMat = useMemo(
@@ -57,6 +68,8 @@ export function VehicleMeshes() {
     return g
   }, [])
   const lightGeo = useMemo(() => new BoxGeometry(1, 1, 1), [])
+  const mainRotorGeo = useMemo(() => buildRotor(4, 1), [])
+  const tailRotorGeo = useMemo(() => buildRotor(3, 1), [])
 
   const bodyRefs = useRef<(InstancedMesh | null)[]>([])
   const trimRefs = useRef<(InstancedMesh | null)[]>([])
@@ -64,6 +77,8 @@ export function VehicleMeshes() {
   const rimRef = useRef<InstancedMesh>(null)
   const headRef = useRef<InstancedMesh>(null)
   const tailRef = useRef<InstancedMesh>(null)
+  const mainRotorRef = useRef<InstancedMesh>(null)
+  const tailRotorRef = useRef<InstancedMesh>(null)
 
   useFrame(() => {
     const w = getWorld()
@@ -72,6 +87,7 @@ export function VehicleMeshes() {
     let wheelN = 0
     let headN = 0
     let tailN = 0
+    let rotorN = 0
 
     for (const v of w.vehicles) {
       if (!v.alive) continue
@@ -91,15 +107,43 @@ export function VehicleMeshes() {
       const trim = trimRefs.current[v.def]
       if (body) {
         body.setMatrixAt(slot, matA)
-        const dmg = v.exploded ? 0.12 : Math.max(0.35, Math.min(1, v.health / VEHICLES[v.def].health + 0.35))
-        tmpColor.setRGB(v.color[0] * dmg, v.color[1] * dmg, v.color[2] * dmg)
+        const wear = v.exploded ? 0.12 : Math.max(0.35, Math.min(1, v.health / VEHICLES[v.def].health + 0.35))
+        tmpColor.setRGB(v.color[0] * wear, v.color[1] * wear, v.color[2] * wear)
         body.setColorAt(slot, tmpColor)
+        const damageAttr = body.geometry.getAttribute('aDamage') as InstancedBufferAttribute | undefined
+        if (damageAttr) {
+          const hurt = 1 - Math.max(0, Math.min(1, v.health / VEHICLES[v.def].health))
+          damageAttr.setX(slot, v.exploded ? 1 : hurt * hurt)
+          damageAttr.needsUpdate = true
+        }
       }
       if (trim) trim.setMatrixAt(slot, matA)
 
+      // ---- rotors
+      if (g.rotorMain && rotorN < MAX_ROTORS) {
+        const span = g.rotorSpan ?? 4
+        dummy2.position.set(g.rotorMain[0], g.rotorMain[1], g.rotorMain[2])
+        dummy2.rotation.set(0, v.rotor, 0)
+        dummy2.scale.set(span, 1, span)
+        dummy2.updateMatrix()
+        matB.multiplyMatrices(matA, dummy2.matrix)
+        mainRotorRef.current?.setMatrixAt(rotorN, matB)
+
+        if (g.rotorTail) {
+          dummy2.position.set(g.rotorTail[0], g.rotorTail[1], g.rotorTail[2])
+          dummy2.rotation.set(0, 0, v.rotor * 2.4)
+          dummy2.rotation.order = 'YXZ'
+          dummy2.scale.set(span * 0.22, 1, span * 0.22)
+          dummy2.updateMatrix()
+          matB.multiplyMatrices(matA, dummy2.matrix)
+          tailRotorRef.current?.setMatrixAt(rotorN, matB)
+        }
+        rotorN++
+      }
+
       // ---- wheels
       const steerFront = v.wheelAngle
-      for (let i = 0; i < 4 && wheelN < MAX_WHEELS; i++) {
+      for (let i = 0; i < g.wheelOffsets.length && wheelN < MAX_WHEELS; i++) {
         const off = g.wheelOffsets[i]
         dummy2.position.set(off[0], off[1], off[2])
         dummy2.rotation.order = 'YXZ'
@@ -113,7 +157,8 @@ export function VehicleMeshes() {
       }
 
       // ---- lamps
-      const headOn = (night || v.lightsOn) && !v.exploded
+      const domain = domainOf(VEHICLES[v.def])
+      const headOn = (night || v.lightsOn || domain === 'air') && !v.exploded
       for (const off of g.headlightOffsets) {
         if (headN >= MAX_LIGHTS) break
         dummy2.position.set(off[0], off[1], off[2])
@@ -169,8 +214,15 @@ export function VehicleMeshes() {
     }
     for (let i = headN; i < MAX_LIGHTS; i++) headRef.current?.setMatrixAt(i, matB)
     for (let i = tailN; i < MAX_LIGHTS; i++) tailRef.current?.setMatrixAt(i, matB)
+    for (let i = rotorN; i < MAX_ROTORS; i++) {
+      mainRotorRef.current?.setMatrixAt(i, matB)
+      tailRotorRef.current?.setMatrixAt(i, matB)
+    }
 
-    for (const m of [tyreRef.current, rimRef.current, headRef.current, tailRef.current]) {
+    for (const m of [
+      tyreRef.current, rimRef.current, headRef.current, tailRef.current,
+      mainRotorRef.current, tailRotorRef.current,
+    ]) {
       if (!m) continue
       m.instanceMatrix.needsUpdate = true
       if (m.instanceColor) m.instanceColor.needsUpdate = true
@@ -205,6 +257,8 @@ export function VehicleMeshes() {
       <instancedMesh ref={rimRef} args={[rimGeo, rimMat, MAX_WHEELS]} frustumCulled={false} />
       <instancedMesh ref={headRef} args={[lightGeo, glowMat, MAX_LIGHTS]} frustumCulled={false} />
       <instancedMesh ref={tailRef} args={[lightGeo, tailMat, MAX_LIGHTS]} frustumCulled={false} />
+      <instancedMesh ref={mainRotorRef} args={[mainRotorGeo, trimMat, MAX_ROTORS]} castShadow frustumCulled={false} />
+      <instancedMesh ref={tailRotorRef} args={[tailRotorGeo, trimMat, MAX_ROTORS]} frustumCulled={false} />
     </group>
   )
 }
@@ -214,11 +268,18 @@ export function VehicleMeshes() {
 const SHIRTS: [number, number, number][] = [
   [0.85, 0.24, 0.3], [0.16, 0.42, 0.78], [0.95, 0.82, 0.3], [0.2, 0.66, 0.45],
   [0.9, 0.9, 0.92], [0.14, 0.15, 0.18], [0.8, 0.45, 0.15], [0.62, 0.3, 0.75],
-  [0.35, 0.72, 0.78], [0.94, 0.55, 0.66], [0.08, 0.12, 0.32], [0.22, 0.2, 0.2],
+  [0.35, 0.72, 0.78], [0.94, 0.55, 0.66],
+  [0.08, 0.12, 0.32], // 10 police
+  [0.22, 0.2, 0.2], //  11 mission enemy
+  [0.72, 0.08, 0.12], // 12 Red crew
+  [0.1, 0.24, 0.68], // 13 Blue crew
+  [0.86, 0.68, 0.12], // 14 Gold crew
 ]
 const PANTS: [number, number, number][] = [
   [0.16, 0.18, 0.26], [0.3, 0.3, 0.34], [0.42, 0.34, 0.24], [0.1, 0.1, 0.12],
-  [0.55, 0.52, 0.46], [0.2, 0.26, 0.36],
+  [0.55, 0.52, 0.46], [0.2, 0.26, 0.36], [0.14, 0.14, 0.16], [0.24, 0.24, 0.28],
+  [0.18, 0.2, 0.24], [0.3, 0.28, 0.24], [0.12, 0.13, 0.2], [0.16, 0.16, 0.18],
+  [0.13, 0.12, 0.14], [0.14, 0.16, 0.24], [0.2, 0.18, 0.14],
 ]
 const SKIN: [number, number, number][] = [
   [0.94, 0.79, 0.66], [0.83, 0.64, 0.49], [0.66, 0.46, 0.33], [0.45, 0.3, 0.21],

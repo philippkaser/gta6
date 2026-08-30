@@ -14,6 +14,7 @@ import {
   markerAt, missionActive, startActivity, startMission,
   updateMissions, type MissionCallbacks,
 } from './systems/missions'
+import { resetIncidents, updateEvents } from './systems/events'
 import { sfx, updateRadio } from './audio'
 
 export interface EngineCallbacks extends MissionCallbacks, PlayerEvents {
@@ -22,6 +23,7 @@ export interface EngineCallbacks extends MissionCallbacks, PlayerEvents {
 }
 
 const SIGIL_COUNT = 60
+let accumulator = 0
 let markerCooldown = 0
 let rainAccum = 0
 let ambientTimer = 0
@@ -83,6 +85,19 @@ export function seedPickups(w: World) {
       spin: Math.random() * 6.28,
     })
   }
+}
+
+/**
+ * Clear the module-level state the systems keep between frames. Without this a
+ * second world in the same page inherits the previous one's incidents and heat.
+ */
+export function resetSystems(w: World) {
+  resetIncidents(w)
+  clearHeat(w)
+  accumulator = 0
+  markerCooldown = 0
+  rainAccum = 0
+  ambientTimer = 0
 }
 
 export function respawnPlayer(w: World, busted: boolean) {
@@ -214,7 +229,6 @@ function ambientLife(w: World, dt: number) {
   }
 }
 
-let accumulator = 0
 const MAX_STEP = 1 / 30
 
 /** Advance the whole simulation. Called once per rendered frame. */
@@ -242,6 +256,7 @@ export function stepGame(dt: number, cb: EngineCallbacks, completed: string[], c
     updateMarkers(w, step, cb, completed)
     updateWater(w, step)
     updateMissions(w, step, cb)
+    updateEvents(w, step)
     ambientLife(w, step)
   }
 
