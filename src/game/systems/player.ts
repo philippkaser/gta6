@@ -1,6 +1,7 @@
 import { GRAVITY, PLAYER } from '../config'
 import { VEHICLES, WEAPONS, domainOf } from '../defs'
 import { input, keyPressed } from '../input'
+import { forwardX, forwardZ, rightX, rightZ } from '../heading'
 import { resolveCircle, rayCity } from './collision'
 import { settleRecoil, updateWeapon } from './combat'
 import { stepVehicleAny } from './vehicles'
@@ -70,11 +71,10 @@ export function exitVehicle(w: World, ev?: PlayerEvents) {
   const p = w.player
   const v = w.vehicles[p.inVehicle]
   if (!v) return
-  const rx = Math.cos(v.heading)
-  const rz = -Math.sin(v.heading)
+  // Step out on the kerb side, which is the driver's right in right-hand traffic.
   const off = VEHICLES[v.def].wid * 0.5 + 0.9
-  let px = v.x - rx * off
-  let pz = v.z - rz * off
+  let px = v.x + rightX(v.heading) * off
+  let pz = v.z + rightZ(v.heading) * off
   const res = resolveCircle(w.city, px, pz, PLAYER.radius)
   px = res.x
   pz = res.z
@@ -126,13 +126,11 @@ function updateCamera(w: World, dt: number) {
   const back = rayCity(w.city, tx, ty, tz, -fx, -fy, -fz, dist + 0.6)
   if (back.hit) dist = Math.max(1.2, back.t - 0.5)
 
+  // Over the right shoulder when aiming, the way third-person shooters do it.
   const shoulder = p.aiming && !driving ? 0.75 : 0
-  const rx = Math.cos(cam.yaw)
-  const rz = -Math.sin(cam.yaw)
-
-  const desiredX = tx - fx * dist + rx * shoulder
+  const desiredX = tx - fx * dist + rightX(cam.yaw) * shoulder
   const desiredY = Math.max(0.7, ty - fy * dist + (driving ? 0.5 : 0.6))
-  const desiredZ = tz - fz * dist + rz * shoulder
+  const desiredZ = tz - fz * dist + rightZ(cam.yaw) * shoulder
 
   const lerp = driving ? Math.min(1, dt * 12) : 1
   cam.x += (desiredX - cam.x) * lerp
@@ -148,10 +146,12 @@ function updateCamera(w: World, dt: number) {
 
 function collectPickups(w: World, ev?: PlayerEvents) {
   const p = w.player
+  let collected = false
   for (const pu of w.pickups) {
     if (!pu.alive) continue
     if (Math.hypot(pu.x - p.x, pu.z - p.z) > 2.2) continue
     pu.alive = false
+    collected = true
     switch (pu.kind) {
       case 'health':
         p.health = Math.min(PLAYER.maxHealth, p.health + pu.value)
@@ -182,7 +182,9 @@ function collectPickups(w: World, ev?: PlayerEvents) {
     }
     ev?.onPickup?.(pu.kind, pu.value, pu.tag)
   }
-  w.pickups = w.pickups.filter((x) => x.alive)
+  // Only compact when something actually went; this runs every sub-step and the
+  // allocation was pure garbage for the collector to chase.
+  if (collected) w.pickups = w.pickups.filter((x) => x.alive)
 }
 
 function handleWeaponSwitch(w: World) {
@@ -326,14 +328,11 @@ export function updatePlayer(w: World, dt: number, ev?: PlayerEvents) {
   const sprinting = input.sprint && !p.aiming && !p.crouching
   const maxSpeed = p.crouching ? 2.4 : p.aiming ? PLAYER.walk : sprinting ? PLAYER.sprint : PLAYER.run
 
-  const cp = Math.cos(0)
-  const fx = Math.sin(w.cam.yaw) * cp
-  const fz = Math.cos(w.cam.yaw) * cp
-  const rx = Math.cos(w.cam.yaw)
-  const rz = -Math.sin(w.cam.yaw)
+  const fx = forwardX(w.cam.yaw)
+  const fz = forwardZ(w.cam.yaw)
 
-  let mx = fx * input.forward + rx * input.right
-  let mz = fz * input.forward + rz * input.right
+  let mx = fx * input.forward + rightX(w.cam.yaw) * input.right
+  let mz = fz * input.forward + rightZ(w.cam.yaw) * input.right
   const mag = Math.hypot(mx, mz)
   if (mag > 1) {
     mx /= mag

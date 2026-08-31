@@ -2,6 +2,7 @@ import { WEAPONS } from '../defs'
 import { GRAVITY } from '../config'
 import { spawnParticle, spawnTracer, type World } from '../world/runtime'
 import { raycastAll, rayCity } from './collision'
+import { rightX, rightZ } from '../heading'
 import { damagePed, damagePlayer, panic } from './peds'
 import { damageVehicle } from './vehicles'
 import { sfx } from '../audio'
@@ -25,11 +26,14 @@ export function camForward(w: World): [number, number, number] {
 function muzzle(w: World): [number, number, number] {
   const p = w.player
   const [fx, fy, fz] = camForward(w)
-  const rx = Math.cos(w.cam.yaw)
-  const rz = -Math.sin(w.cam.yaw)
   const inCar = p.inVehicle >= 0
   const h = inCar ? 1.0 : p.crouching ? 1.05 : 1.42
-  return [p.x + rx * 0.34 + fx * 0.5, (inCar ? p.y : p.y) + h + fy * 0.35, p.z + rz * 0.34 + fz * 0.5]
+  // Muzzle sits at the right shoulder, matching the aim camera.
+  return [
+    p.x + rightX(w.cam.yaw) * 0.34 + fx * 0.5,
+    p.y + h + fy * 0.35,
+    p.z + rightZ(w.cam.yaw) * 0.34 + fz * 0.5,
+  ]
 }
 
 export function explode(

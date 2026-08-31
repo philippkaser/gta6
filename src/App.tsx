@@ -2,6 +2,7 @@ import { Canvas } from '@react-three/fiber'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ACESFilmicToneMapping, PCFSoftShadowMap } from 'three'
 import { GameLoop } from './components/GameLoop'
+import { Warmup } from './components/Warmup'
 import { Ground, Lighting, Ocean, Seabed, SkyDome, SkyEnvironment } from './components/Environment'
 import { CityMeshes } from './components/City'
 import { PedMeshes, PlayerAvatar, VehicleMeshes } from './components/Actors'
@@ -176,6 +177,7 @@ export default function App() {
           }}
         >
           <GameLoop />
+          <Warmup />
           <SkyDome />
           <SkyEnvironment />
           <Lighting />

@@ -1,6 +1,7 @@
 import { VEHICLES, domainOf } from '../defs'
 import { resolveCircle } from './collision'
 import { overWater } from '../world/city'
+import { forwardX, forwardZ, rightX, rightZ, steerToYawRate } from '../heading'
 import { seaLevelAt } from '../world/water'
 import { spawnParticle, type Vehicle, type World } from '../world/runtime'
 import { GRAVITY } from '../config'
@@ -9,7 +10,7 @@ import { sfx } from '../audio'
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v)
 
 export function vehicleForward(v: Vehicle): [number, number] {
-  return [Math.sin(v.heading), Math.cos(v.heading)]
+  return [forwardX(v.heading), forwardZ(v.heading)]
 }
 
 export function vehicleSpeedKph(v: Vehicle) {
@@ -19,10 +20,10 @@ export function vehicleSpeedKph(v: Vehicle) {
 /** Arcade bicycle model with explicit lateral slip so the cars can drift. */
 export function stepVehicle(w: World, v: Vehicle, dt: number) {
   const def = VEHICLES[v.def]
-  const fx = Math.sin(v.heading)
-  const fz = Math.cos(v.heading)
-  const rx = Math.cos(v.heading)
-  const rz = -Math.sin(v.heading)
+  const fx = forwardX(v.heading)
+  const fz = forwardZ(v.heading)
+  const rx = rightX(v.heading)
+  const rz = rightZ(v.heading)
 
   let vf = v.vx * fx + v.vz * fz
   let vr = v.vx * rx + v.vz * rz
@@ -62,7 +63,7 @@ export function stepVehicle(w: World, v: Vehicle, dt: number) {
   let yawRate = 0
   if (!airborne) {
     const wheelbase = def.len * 0.62
-    yawRate = (vf / wheelbase) * Math.tan(v.wheelAngle)
+    yawRate = steerToYawRate((vf / wheelbase) * Math.tan(v.wheelAngle))
     if (v.handbrake) yawRate *= 1.35
     v.heading += yawRate * dt
   }
@@ -133,7 +134,8 @@ export function stepVehicle(w: World, v: Vehicle, dt: number) {
   v.wheelSpin += (vf / def.wheelR) * dt
 
   // Chassis attitude sells the weight transfer.
-  const targetRoll = clamp(-yawRate * vf * 0.018 - vr * 0.008, -0.22, 0.22)
+  // Lean out of the corner: the body rolls away from the direction of turn.
+  const targetRoll = clamp(-yawRate * vf * 0.018 + vr * 0.008, -0.22, 0.22)
   const targetPitch = clamp((v.throttle * 0.02 - v.braking * 0.035) * Math.min(1, Math.abs(vf) / 12), -0.06, 0.05)
   v.roll += (targetRoll - v.roll) * Math.min(1, dt * 8)
   v.pitch += (targetPitch - v.pitch) * Math.min(1, dt * 8)
@@ -298,13 +300,13 @@ export function stepAircraft(w: World, v: Vehicle, dt: number) {
   v.roll += (targetRoll - v.roll) * Math.min(1, dt * 2.6)
 
   if (!grounded) {
-    v.heading += v.steer * def.grip * dt
+    v.heading += steerToYawRate(v.steer) * def.grip * dt
     const thrust = -Math.sin(v.pitch) * def.power * 1.5
     v.vx += Math.sin(v.heading) * thrust * dt
     v.vz += Math.cos(v.heading) * thrust * dt
     // Bank slip gives a little lateral drift, which reads as real flying.
-    v.vx += Math.cos(v.heading) * Math.sin(v.roll) * def.power * 0.35 * dt
-    v.vz += -Math.sin(v.heading) * Math.sin(v.roll) * def.power * 0.35 * dt
+    v.vx += rightX(v.heading) * Math.sin(v.roll) * def.power * 0.35 * dt
+    v.vz += rightZ(v.heading) * Math.sin(v.roll) * def.power * 0.35 * dt
   }
 
   const drag = grounded ? 2.6 : 0.34
@@ -362,23 +364,23 @@ export function stepBoat(w: World, v: Vehicle, dt: number) {
   const def = VEHICLES[v.def]
   const afloat = overWater(w.city, v.x, v.z)
 
-  const fx = Math.sin(v.heading)
-  const fz = Math.cos(v.heading)
+  const fx = forwardX(v.heading)
+  const fz = forwardZ(v.heading)
   let vf = v.vx * fx + v.vz * fz
 
   if (afloat && !v.exploded) {
     vf += clamp(v.throttle, -1, 1) * def.power * (1 - clamp(Math.abs(vf) / def.topSpeed, 0, 1)) * dt
     if (v.braking > 0) vf -= Math.sign(vf) * Math.min(Math.abs(vf), def.brake * v.braking * dt)
     // Hulls turn with water flowing over the rudder, so only under way.
-    v.heading += v.steer * def.grip * clamp(Math.abs(vf) / 9, 0, 1) * dt
+    v.heading += steerToYawRate(v.steer) * def.grip * clamp(Math.abs(vf) / 9, 0, 1) * dt
   }
 
   vf -= vf * (afloat ? 0.55 : 5.5) * dt
   v.speed = vf
 
   // Hulls slide sideways far more than tyres do.
-  const rx = Math.cos(v.heading)
-  const rz = -Math.sin(v.heading)
+  const rx = rightX(v.heading)
+  const rz = rightZ(v.heading)
   let vr = v.vx * rx + v.vz * rz
   vr -= vr * 1.5 * dt
 

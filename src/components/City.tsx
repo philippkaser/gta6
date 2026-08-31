@@ -8,6 +8,7 @@ import { CELL, D, GN, HALF } from '../game/config'
 import type { Prop } from '../game/world/city'
 import { getWorld } from '../game/world/runtime'
 import { createBuildingMaterial, createNeonMaterial } from '../three/materials'
+import { uploadInstances } from '../three/instancing'
 import { env } from '../three/env'
 import {
   buildBench, buildBillboardFrame, buildLampHead, buildPalm, buildPalmFronds, buildStreetLamp,
@@ -75,8 +76,6 @@ function usePropBuckets(props: Prop[]) {
   }, [props])
 }
 
-const hiddenMatrix = new Matrix4().makeScale(0, 0, 0)
-
 /**
  * Streams the props within `reach` cells of the player into a fixed-capacity
  * InstancedMesh. Thousands of lamps and trees exist; only a few hundred are ever
@@ -122,8 +121,8 @@ function NearbyInstanced({
         }
       }
     }
-    for (let i = n; i < capacity; i++) mesh.setMatrixAt(i, hiddenMatrix)
-    mesh.instanceMatrix.needsUpdate = true
+    mesh.count = n
+    uploadInstances(mesh, n)
   })
 
   return (

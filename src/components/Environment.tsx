@@ -30,7 +30,8 @@ export function SkyDome() {
 export function SkyEnvironment() {
   const gl = useThree((s) => s.gl)
   const scene = useThree((s) => s.scene)
-  const last = useRef({ clock: -99, weather: -99 })
+  const quality = useGame((s) => s.settings.quality)
+  const last = useRef({ clock: -99, weather: -99, at: -99 })
 
   const rig = useMemo(() => {
     const pmrem = new PMREMGenerator(gl)
@@ -49,15 +50,22 @@ export function SkyEnvironment() {
     }
   }, [rig])
 
-  useFrame(() => {
+  useFrame(({ clock: rClock }) => {
     const w = getWorld()
-    // The sky only changes slowly, so re-bake on meaningful movement.
-    if (Math.abs(w.clock - last.current.clock) < 0.12 && Math.abs(w.weather - last.current.weather) < 0.06) return
-    last.current = { clock: w.clock, weather: w.weather }
+    // A PMREM bake is a cubemap render plus a blur chain — cheap in isolation,
+    // very visible if it lands every few seconds. The sky moves slowly, so gate
+    // it on both in-game change and a real-time floor.
+    const now = rClock.elapsedTime
+    const movedEnough =
+      Math.abs(w.clock - last.current.clock) > 0.5 || Math.abs(w.weather - last.current.weather) > 0.18
+    const settled = now - last.current.at > 8
+    if (last.current.at > 0 && (!movedEnough || !settled)) return
+
+    last.current = { clock: w.clock, weather: w.weather, at: now }
     const target = rig.pmrem.fromScene(rig.capture, 0.04)
     const previous = scene.environment
     scene.environment = target.texture
-    scene.environmentIntensity = 0.9
+    scene.environmentIntensity = quality === 'low' ? 0.7 : 0.9
     if (previous) previous.dispose()
   })
 
@@ -145,9 +153,11 @@ export function Lighting() {
       sunTarget.set(p.x, 0, p.z)
       sun.target.position.copy(sunTarget)
       sun.target.updateMatrixWorld()
+      // Never toggle `visible` on a light: three bakes the light counts into
+      // every program's cache key, so flipping one recompiles every material in
+      // the scene. Fade the intensity instead.
       sun.intensity = s.sunIntensity
       sun.color.copy(env.uSunColor.value)
-      sun.visible = s.sunIntensity > 0.02
       const cam = sun.shadow.camera
       cam.left = -shadowRange
       cam.right = shadowRange
@@ -164,7 +174,6 @@ export function Lighting() {
       moon.target.position.set(p.x, 0, p.z)
       moon.target.updateMatrixWorld()
       moon.intensity = s.moonIntensity
-      moon.visible = s.moonIntensity > 0.02
     }
 
     const hemi = hemiRef.current
@@ -180,7 +189,8 @@ export function Lighting() {
     for (const [i, ref] of [headA, headB].entries()) {
       const l = ref.current
       if (!l) continue
-      l.visible = wantLights
+      // Same reason: dim to nothing rather than hiding it.
+      l.intensity = wantLights ? 80 : 0
       if (!veh || !wantLights) continue
       const def = VEHICLES[veh.def]
       const fx = Math.sin(veh.heading)
@@ -211,7 +221,7 @@ export function Lighting() {
       <directionalLight ref={moonRef} intensity={0.25} color={0x93a8dd} />
       <spotLight
         ref={headA}
-        intensity={80}
+        intensity={0}
         distance={62}
         angle={0.52}
         penumbra={0.62}
@@ -220,7 +230,7 @@ export function Lighting() {
       />
       <spotLight
         ref={headB}
-        intensity={80}
+        intensity={0}
         distance={62}
         angle={0.52}
         penumbra={0.62}

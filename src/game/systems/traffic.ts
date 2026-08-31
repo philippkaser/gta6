@@ -1,6 +1,7 @@
 import { ROAD } from '../config'
 import { BOAT_FAST, BOAT_HEAVY, CIVILIAN_VEHICLES, HELI_CIVILIAN, PAINTS, VEHICLES, domainOf } from '../defs'
 import { circleBlocked } from './collision'
+import { angleDelta, forwardX, forwardZ, headingErrorToSteer, rightX, rightZ } from '../heading'
 import { collideVehicles, stepVehicleAny } from './vehicles'
 import { freeVehicle, type Vehicle, type World } from '../world/runtime'
 
@@ -13,13 +14,6 @@ const DESPAWN = 330
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v)
 
-function angleDiff(a: number, b: number) {
-  let d = a - b
-  while (d > Math.PI) d -= Math.PI * 2
-  while (d < -Math.PI) d += Math.PI * 2
-  return d
-}
-
 /** Lane-centre target for a car travelling from node `from` to node `to`. */
 function laneTarget(w: World, from: number, to: number, out: { x: number; z: number }) {
   const a = w.city.nodes[from]
@@ -27,11 +21,10 @@ function laneTarget(w: World, from: number, to: number, out: { x: number; z: num
   const dx = b.x - a.x
   const dz = b.z - a.z
   const len = Math.hypot(dx, dz) || 1
-  const nx = dx / len
-  const nz = dz / len
-  // Offset to the right of travel so opposing traffic passes cleanly.
-  out.x = b.x + nz * LANE
-  out.z = b.z - nx * LANE
+  const heading = Math.atan2(dx / len, dz / len)
+  // Keep right, so opposing traffic passes on the correct side.
+  out.x = b.x + rightX(heading) * LANE
+  out.z = b.z + rightZ(heading) * LANE
 }
 
 const tmpTarget = { x: 0, z: 0 }
@@ -120,8 +113,8 @@ export function driveAI(w: World, v: Vehicle, dt: number) {
   }
 
   const desired = Math.atan2(tmpTarget.x - v.x, tmpTarget.z - v.z)
-  const err = angleDiff(desired, v.heading)
-  v.steer = clamp(err * 1.9, -1, 1)
+  const err = angleDelta(desired, v.heading)
+  v.steer = clamp(headingErrorToSteer(err) * 1.9, -1, 1)
 
   const def = VEHICLES[v.def]
   let limit = v.aiSpeedLimit
@@ -130,8 +123,8 @@ export function driveAI(w: World, v: Vehicle, dt: number) {
   limit *= 1 - clamp(Math.abs(err) * 0.85, 0, 0.72)
 
   // Obstacle scan along the lane ahead, and a listen for sirens behind.
-  const fx = Math.sin(v.heading)
-  const fz = Math.cos(v.heading)
+  const fx = forwardX(v.heading)
+  const fz = forwardZ(v.heading)
   const emergency = v.sirenOn
   const look = 5.5 + Math.abs(v.speed) * (v.chasing || emergency ? 0.55 : 0.95)
   let blocked = 0
@@ -141,7 +134,7 @@ export function driveAI(w: World, v: Vehicle, dt: number) {
     const ox = o.x - v.x
     const oz = o.z - v.z
     const ahead = ox * fx + oz * fz
-    const side = Math.abs(ox * Math.cos(v.heading) - oz * Math.sin(v.heading))
+    const side = Math.abs(ox * rightX(v.heading) + oz * rightZ(v.heading))
 
     if (ahead > 0.5 && ahead <= look && side <= def.wid * 0.95) {
       blocked = Math.max(blocked, 1 - ahead / look)
@@ -167,7 +160,7 @@ export function driveAI(w: World, v: Vehicle, dt: number) {
       const ox = p.x - v.x
       const oz = p.z - v.z
       const ahead = ox * fx + oz * fz
-      const side = Math.abs(ox * Math.cos(v.heading) - oz * Math.sin(v.heading))
+      const side = Math.abs(ox * rightX(v.heading) + oz * rightZ(v.heading))
       if (ahead > 0.5 && ahead < look * 0.8 && side < def.wid) blocked = Math.max(blocked, 1 - ahead / look)
     }
   }
@@ -218,12 +211,11 @@ function spawnPos(w: World): { x: number; z: number; from: number; to: number } 
     if (!n.links.length) continue
     const d = Math.hypot(n.x - p.x, n.z - p.z)
     if (d < SPAWN_MIN || d > SPAWN_MAX) continue
-    // Prefer spawns outside the player's forward cone.
+    // Prefer spawns outside the player's forward cone, so nothing pops in
+    // while they are looking at it.
     const dirX = (n.x - p.x) / d
     const dirZ = (n.z - p.z) / d
-    const camF = -Math.sin(w.cam.yaw)
-    const camZ = -Math.cos(w.cam.yaw)
-    if (dirX * camF + dirZ * camZ > 0.45 && d < 130) continue
+    if (dirX * forwardX(w.cam.yaw) + dirZ * forwardZ(w.cam.yaw) > 0.45 && d < 130) continue
     const to = n.links[(Math.random() * n.links.length) | 0]
     const b = nodes[to]
     const t = 0.15 + Math.random() * 0.7

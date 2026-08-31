@@ -1,8 +1,8 @@
 import { useFrame, useThree } from '@react-three/fiber'
-import { useMemo, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import {
   AdditiveBlending, BoxGeometry, Color, CylinderGeometry, Fog, InstancedBufferAttribute,
-  InstancedMesh, Matrix4, MeshBasicMaterial, MeshStandardMaterial, Object3D, OctahedronGeometry,
+  InstancedMesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, OctahedronGeometry,
   PlaneGeometry, RingGeometry, ShaderMaterial, SphereGeometry,
 } from 'three'
 import {
@@ -12,12 +12,12 @@ import { Vector2 } from 'three'
 import { BlendFunction } from 'postprocessing'
 import { getWorld } from '../game/world/runtime'
 import { createParticleMaterial } from '../three/materials'
+import { primeInstanceColors, uploadInstances } from '../three/instancing'
 import { env } from '../three/env'
 import { useGame } from '../game/state'
 
 const dummy = new Object3D()
 const tmpColor = new Color()
-const hideMatrix = new Matrix4().makeScale(0, 0, 0)
 
 const MAX_PARTICLES = 1400
 const MAX_TRACERS = 96
@@ -39,6 +39,11 @@ export function ParticleFx() {
   const addRef = useRef<InstancedMesh>(null)
   const alphaRef = useRef<InstancedMesh>(null)
   const scene = useThree((s) => s.scene)
+
+  useLayoutEffect(() => {
+    primeInstanceColors(addRef.current)
+    primeInstanceColors(alphaRef.current)
+  }, [])
 
   useFrame(() => {
     const w = getWorld()
@@ -82,21 +87,19 @@ export function ParticleFx() {
       }
     }
 
-    for (let i = a; i < MAX_PARTICLES; i++) addAlpha.setX(i, 0)
-    for (let i = b; i < MAX_PARTICLES; i++) alphaAlpha.setX(i, 0)
-    addAlpha.needsUpdate = true
-    alphaAlpha.needsUpdate = true
+    addAlpha.clearUpdateRanges()
+    alphaAlpha.clearUpdateRanges()
+    if (a > 0) addAlpha.addUpdateRange(0, a)
+    if (b > 0) alphaAlpha.addUpdateRange(0, b)
+    addAlpha.needsUpdate = a > 0
+    alphaAlpha.needsUpdate = b > 0
 
-    if (addRef.current) {
-      addRef.current.count = MAX_PARTICLES
-      addRef.current.instanceMatrix.needsUpdate = true
-      if (addRef.current.instanceColor) addRef.current.instanceColor.needsUpdate = true
-    }
-    if (alphaRef.current) {
-      alphaRef.current.count = MAX_PARTICLES
-      alphaRef.current.instanceMatrix.needsUpdate = true
-      if (alphaRef.current.instanceColor) alphaRef.current.instanceColor.needsUpdate = true
-    }
+    // Draw and upload only the live particles. Forcing the full pool every frame
+    // pushed a quarter of a megabyte of dead instances across the bus.
+    if (addRef.current) addRef.current.count = a
+    if (alphaRef.current) alphaRef.current.count = b
+    uploadInstances(addRef.current, a)
+    uploadInstances(alphaRef.current, b)
 
     // Custom shaders do not get three's automatic fog refresh every frame.
     const fog = scene.fog as Fog | null
@@ -140,8 +143,8 @@ export function TracerFx() {
       ref.current?.setMatrixAt(n, dummy.matrix)
       n++
     }
-    for (let i = n; i < MAX_TRACERS; i++) ref.current?.setMatrixAt(i, hideMatrix)
-    if (ref.current) ref.current.instanceMatrix.needsUpdate = true
+    if (ref.current) ref.current.count = n
+    uploadInstances(ref.current, n)
   })
 
   return <instancedMesh ref={ref} args={[geo, mat, MAX_TRACERS]} frustumCulled={false} renderOrder={12} />
@@ -164,6 +167,11 @@ export function ExplosionFx() {
   )
   const ballRef = useRef<InstancedMesh>(null)
   const ringRef = useRef<InstancedMesh>(null)
+
+  useLayoutEffect(() => {
+    primeInstanceColors(ballRef.current)
+    primeInstanceColors(ringRef.current)
+  }, [])
 
   useFrame(() => {
     const w = getWorld()
@@ -189,15 +197,10 @@ export function ExplosionFx() {
       ringRef.current?.setColorAt(n, tmpColor.setScalar(Math.max(0, 0.9 - t * 1.1)))
       n++
     }
-    for (let i = n; i < MAX_EXPLOSIONS; i++) {
-      ballRef.current?.setMatrixAt(i, hideMatrix)
-      ringRef.current?.setMatrixAt(i, hideMatrix)
-    }
-    for (const m of [ballRef.current, ringRef.current]) {
-      if (!m) continue
-      m.instanceMatrix.needsUpdate = true
-      if (m.instanceColor) m.instanceColor.needsUpdate = true
-    }
+    if (ballRef.current) ballRef.current.count = n
+    if (ringRef.current) ringRef.current.count = n
+    uploadInstances(ballRef.current, n)
+    uploadInstances(ringRef.current, n)
   })
 
   return (
@@ -239,6 +242,11 @@ export function PickupFx() {
   const ref = useRef<InstancedMesh>(null)
   const beamRef = useRef<InstancedMesh>(null)
 
+  useLayoutEffect(() => {
+    primeInstanceColors(ref.current)
+    primeInstanceColors(beamRef.current)
+  }, [])
+
   useFrame(() => {
     const w = getWorld()
     let n = 0
@@ -261,15 +269,10 @@ export function PickupFx() {
       beamRef.current?.setColorAt(n, tmpColor.setRGB(c[0], c[1], c[2]))
       n++
     }
-    for (let i = n; i < MAX_PICKUPS; i++) {
-      ref.current?.setMatrixAt(i, hideMatrix)
-      beamRef.current?.setMatrixAt(i, hideMatrix)
-    }
-    for (const m of [ref.current, beamRef.current]) {
-      if (!m) continue
-      m.instanceMatrix.needsUpdate = true
-      if (m.instanceColor) m.instanceColor.needsUpdate = true
-    }
+    if (ref.current) ref.current.count = n
+    if (beamRef.current) beamRef.current.count = n
+    uploadInstances(ref.current, n)
+    uploadInstances(beamRef.current, n)
   })
 
   return (
@@ -320,11 +323,8 @@ export function MarkerFx() {
       ref.current?.setColorAt(n, tmpColor.setRGB(c[0], c[1], c[2]))
       n++
     }
-    for (let i = n; i < MAX_MARKERS; i++) ref.current?.setMatrixAt(i, hideMatrix)
-    if (ref.current) {
-      ref.current.instanceMatrix.needsUpdate = true
-      if (ref.current.instanceColor) ref.current.instanceColor.needsUpdate = true
-    }
+    if (ref.current) ref.current.count = n
+    uploadInstances(ref.current, n)
   })
 
   return <instancedMesh ref={ref} args={[geo, mat, MAX_MARKERS]} frustumCulled={false} renderOrder={8} />

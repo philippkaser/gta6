@@ -1,5 +1,5 @@
 import { useFrame } from '@react-three/fiber'
-import { useMemo, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import {
   BoxGeometry, Color, CylinderGeometry, Group, InstancedBufferAttribute, InstancedMesh, Matrix4,
   MeshPhysicalMaterial, MeshStandardMaterial, Object3D,
@@ -8,6 +8,7 @@ import { VEHICLES, WEAPONS, domainOf } from '../game/defs'
 import { getWorld } from '../game/world/runtime'
 import { buildCar, buildPedRig, buildRotor } from '../three/geometry'
 import { applyDamageDeformation } from '../three/materials'
+import { primeInstanceColors, uploadInstances } from '../three/instancing'
 
 const dummy = new Object3D()
 const dummy2 = new Object3D()
@@ -79,6 +80,12 @@ export function VehicleMeshes() {
   const tailRef = useRef<InstancedMesh>(null)
   const mainRotorRef = useRef<InstancedMesh>(null)
   const tailRotorRef = useRef<InstancedMesh>(null)
+
+  useLayoutEffect(() => {
+    for (const m of bodyRefs.current) primeInstanceColors(m)
+    primeInstanceColors(headRef.current)
+    primeInstanceColors(tailRef.current)
+  }, [])
 
   useFrame(() => {
     const w = getWorld()
@@ -193,40 +200,29 @@ export function VehicleMeshes() {
       }
     }
 
-    // Park unused instances out of sight.
-    matB.makeScale(0, 0, 0)
+    // Draw exactly the instances in use. Leaving the pools at full size meant
+    // submitting hundreds of zero-scale cars every frame.
     for (let d = 0; d < VEHICLES.length; d++) {
       const body = bodyRefs.current[d]
       const trim = trimRefs.current[d]
-      for (let i = counts[d]; i < PER_ARCHETYPE; i++) {
-        body?.setMatrixAt(i, matB)
-        trim?.setMatrixAt(i, matB)
-      }
-      if (body) {
-        body.instanceMatrix.needsUpdate = true
-        if (body.instanceColor) body.instanceColor.needsUpdate = true
-      }
-      if (trim) trim.instanceMatrix.needsUpdate = true
+      if (body) body.count = counts[d]
+      if (trim) trim.count = counts[d]
+      uploadInstances(body, counts[d])
+      uploadInstances(trim, counts[d])
     }
-    for (let i = wheelN; i < MAX_WHEELS; i++) {
-      tyreRef.current?.setMatrixAt(i, matB)
-      rimRef.current?.setMatrixAt(i, matB)
-    }
-    for (let i = headN; i < MAX_LIGHTS; i++) headRef.current?.setMatrixAt(i, matB)
-    for (let i = tailN; i < MAX_LIGHTS; i++) tailRef.current?.setMatrixAt(i, matB)
-    for (let i = rotorN; i < MAX_ROTORS; i++) {
-      mainRotorRef.current?.setMatrixAt(i, matB)
-      tailRotorRef.current?.setMatrixAt(i, matB)
-    }
+    if (tyreRef.current) tyreRef.current.count = wheelN
+    if (rimRef.current) rimRef.current.count = wheelN
+    if (headRef.current) headRef.current.count = headN
+    if (tailRef.current) tailRef.current.count = tailN
+    if (mainRotorRef.current) mainRotorRef.current.count = rotorN
+    if (tailRotorRef.current) tailRotorRef.current.count = rotorN
 
-    for (const m of [
-      tyreRef.current, rimRef.current, headRef.current, tailRef.current,
-      mainRotorRef.current, tailRotorRef.current,
-    ]) {
-      if (!m) continue
-      m.instanceMatrix.needsUpdate = true
-      if (m.instanceColor) m.instanceColor.needsUpdate = true
-    }
+    uploadInstances(tyreRef.current, wheelN)
+    uploadInstances(rimRef.current, wheelN)
+    uploadInstances(headRef.current, headN)
+    uploadInstances(tailRef.current, tailN)
+    uploadInstances(mainRotorRef.current, rotorN)
+    uploadInstances(tailRotorRef.current, rotorN)
     void world
   })
 
@@ -300,6 +296,10 @@ export function PedMeshes() {
   const legL = useRef<InstancedMesh>(null)
   const legR = useRef<InstancedMesh>(null)
 
+  useLayoutEffect(() => {
+    for (const m of [torso, head, armL, armR, legL, legR]) primeInstanceColors(m.current)
+  }, [])
+
   useFrame(() => {
     const w = getWorld()
     let n = 0
@@ -356,13 +356,10 @@ export function PedMeshes() {
       n++
     }
 
-    matB.makeScale(0, 0, 0)
-    const meshes = [torso.current, head.current, armL.current, armR.current, legL.current, legR.current]
-    for (const m of meshes) {
+    for (const m of [torso.current, head.current, armL.current, armR.current, legL.current, legR.current]) {
       if (!m) continue
-      for (let i = n; i < MAX_PED_INST; i++) m.setMatrixAt(i, matB)
-      m.instanceMatrix.needsUpdate = true
-      if (m.instanceColor) m.instanceColor.needsUpdate = true
+      m.count = n
+      uploadInstances(m, n)
     }
   })
 
@@ -406,7 +403,7 @@ export function PlayerAvatar() {
     if (!g) return
 
     const hidden = p.inVehicle >= 0
-    g.visible = !hidden
+    g.scale.setScalar(hidden ? 0 : 1)
     if (hidden) return
 
     const crouch = p.crouching ? 0.28 : 0

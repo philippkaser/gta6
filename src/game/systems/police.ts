@@ -6,6 +6,7 @@ import { freeVehicle, spawnTracer, type Vehicle, type World } from '../world/run
 import { sfx, sirenSet } from '../audio'
 import { damagePlayer } from './peds'
 import { hasLineOfSight } from './collision'
+import { angleDelta, headingErrorToSteer } from '../heading'
 
 /** Heat required for each star. */
 const THRESHOLDS = [0, 90, 320, 780, 1600, 3000]
@@ -70,13 +71,6 @@ function spawnCruiser(w: World, stars: number) {
   return null
 }
 
-const angleDiff = (a: number, b: number) => {
-  let d = a - b
-  while (d > Math.PI) d -= Math.PI * 2
-  while (d < -Math.PI) d += Math.PI * 2
-  return d
-}
-
 /** The chopper holds a slow orbit overhead and keeps a light on the player. */
 function flyPursuit(w: World, v: Vehicle, dt: number) {
   const p = w.player
@@ -93,9 +87,10 @@ function flyPursuit(w: World, v: Vehicle, dt: number) {
   const dist = Math.hypot(dx, dz)
 
   const desired = Math.atan2(dx, dz)
-  v.steer = Math.max(-1, Math.min(1, angleDiff(desired, v.heading) * 1.6))
+  const err = angleDelta(desired, v.heading)
+  v.steer = Math.max(-1, Math.min(1, headingErrorToSteer(err) * 1.6))
   // Only pitch into the run once roughly pointed the right way.
-  const aligned = Math.max(0, Math.cos(angleDiff(desired, v.heading)))
+  const aligned = Math.max(0, Math.cos(err))
   v.throttle = Math.max(-1, Math.min(1, (dist - 8) * 0.07)) * aligned
 
   const climbErr = v.holdY - v.y

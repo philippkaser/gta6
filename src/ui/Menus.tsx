@@ -8,9 +8,11 @@ import { setStation, sfx } from '../game/audio'
 /* ------------------------------------------------------------------ title */
 
 export function TitleScreen({ onStart }: { onStart: () => void }) {
-  const ready = useGame((s) => s.ready)
+  const worldReady = useGame((s) => s.ready)
+  const shadersReady = useGame((s) => s.shadersReady)
   const progress = useGame((s) => s.loadProgress)
   const setScreen = useGame((s) => s.setScreen)
+  const ready = worldReady && shadersReady
 
   return (
     <div className="screen">
@@ -27,10 +29,10 @@ export function TitleScreen({ onStart }: { onStart: () => void }) {
         {!ready ? (
           <div className="loading">
             <div style={{ color: 'var(--text-dim)', fontSize: 13, letterSpacing: '0.2em' }}>
-              BUILDING THE CITY…
+              {worldReady ? 'COMPILING SHADERS…' : 'BUILDING THE CITY…'}
             </div>
             <div className="loadbar">
-              <div style={{ width: `${Math.round(progress * 100)}%` }} />
+              <div style={{ width: `${Math.round((worldReady ? 0.8 : progress * 0.8) * 100)}%` }} />
             </div>
           </div>
         ) : (

@@ -52,6 +52,7 @@ interface GameStore {
   screen: Screen
   ready: boolean
   loadProgress: number
+  shadersReady: boolean
 
   health: number
   armor: number
@@ -115,6 +116,7 @@ export const useGame = create<GameStore>((set, get) => ({
   screen: 'title',
   ready: false,
   loadProgress: 0,
+  shadersReady: false,
 
   health: 100,
   armor: 0,

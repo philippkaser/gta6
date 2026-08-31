@@ -85,8 +85,12 @@ export function LightCones() {
       const mesh = ref.current
       if (!mesh) continue
       const on = show && !!veh && !veh.exploded && domainOf(VEHICLES[veh.def]) !== 'water'
-      mesh.visible = on
-      if (!on || !veh) continue
+      // Scaled to nothing rather than hidden: an object that is never drawn has
+      // never had its shader compiled, and the first frame it appears stalls.
+      if (!on || !veh) {
+        mesh.scale.setScalar(0)
+        continue
+      }
       const def = VEHICLES[veh.def]
       const fx = Math.sin(veh.heading)
       const fz = Math.cos(veh.heading)
@@ -117,7 +121,7 @@ export function LightCones() {
         break
       }
       const on = enabled && quality !== 'low' && !!heli
-      beam.visible = on
+      if (!on) beam.scale.setScalar(0)
       if (on && heli) {
         const drop = Math.max(6, heli.y)
         beam.position.set(heli.x, heli.y - 1, heli.z)

@@ -20,6 +20,10 @@ import { damageVehicle, stepVehicle } from '../src/game/systems/vehicles'
 import { startMission } from '../src/game/systems/missions'
 import { refreshWorldMarkers } from '../src/game/systems/missions'
 import { input } from '../src/game/input'
+import { forwardX, forwardZ, rightX, rightZ } from '../src/game/heading'
+import {
+  PARTICLE_KINDS, WARMUP_TAG, clearWarmupScene, stageWarmupScene,
+} from '../src/game/warmup'
 import { CELL, D, WATER_Y, WORLD } from '../src/game/config'
 import {
   BOAT_FAST, HELI_CIVILIAN, MISSIONS, VEHICLES, WEAPONS, domainOf,
@@ -157,6 +161,139 @@ describe('city generation', () => {
       ]
       expect(quadrants.some((d) => d !== D.WATER)).toBe(true)
     }
+  })
+})
+
+describe('shader warm-up', () => {
+  test('stages every archetype, particle kind and effect pool', () => {
+    const w = freshWorld()
+    const before = w.vehicles.filter((v) => v.alive).length
+    stageWarmupScene(w)
+
+    // Every vehicle archetype must appear, or its shader compiles mid-play.
+    const staged = new Set(w.vehicles.filter((v) => v.alive).map((v) => v.def))
+    for (let def = 0; def < VEHICLES.length; def++) expect(staged.has(def)).toBe(true)
+
+    const kinds = new Set(w.particles.filter((p) => p.alive).map((p) => p.kind))
+    for (const kind of PARTICLE_KINDS) expect(kinds.has(kind)).toBe(true)
+
+    expect(w.peds.filter((p) => p.alive).length).toBeGreaterThan(0)
+    expect(w.tracers.some((t) => t.alive)).toBe(true)
+    expect(w.explosions.some((e) => e.t >= 0)).toBe(true)
+    expect(w.pickups.some((p) => p.tag === WARMUP_TAG)).toBe(true)
+    expect(w.markers.some((m) => m.id === WARMUP_TAG)).toBe(true)
+
+    clearWarmupScene(w)
+    expect(w.vehicles.filter((v) => v.alive).length).toBeLessThanOrEqual(before)
+    expect(w.particles.some((p) => p.alive)).toBe(false)
+    expect(w.pickups.some((p) => p.tag === WARMUP_TAG)).toBe(false)
+    expect(w.markers.some((m) => m.id === WARMUP_TAG)).toBe(false)
+  })
+
+  test('the staged scene leaves the world runnable', () => {
+    const w = freshWorld()
+    stageWarmupScene(w)
+    clearWarmupScene(w)
+    resetInput()
+    run(5)
+    expect(w.player.health).toBeGreaterThan(0)
+    expect(Number.isFinite(w.player.x)).toBe(true)
+  })
+})
+
+describe('heading convention', () => {
+  test('right is perpendicular to forward, and to the actual right', () => {
+    for (let k = 0; k < 8; k++) {
+      const h = (k / 8) * Math.PI * 2
+      const fx = forwardX(h)
+      const fz = forwardZ(h)
+      const rx = rightX(h)
+      const rz = rightZ(h)
+      expect(fx * rx + fz * rz).toBeCloseTo(0, 6) // perpendicular
+      expect(Math.hypot(rx, rz)).toBeCloseTo(1, 6) // unit length
+      // right = cross(forward, up) = (-forward.z, forward.x) in a Y-up world.
+      expect(rx).toBeCloseTo(-fz, 6)
+      expect(rz).toBeCloseTo(fx, 6)
+    }
+    // Facing +Z (heading 0), your right hand points down world -X.
+    expect(forwardX(0)).toBeCloseTo(0, 6)
+    expect(forwardZ(0)).toBeCloseTo(1, 6)
+    expect(rightX(0)).toBeCloseTo(-1, 6)
+    expect(rightZ(0)).toBeCloseTo(0, 6)
+  })
+
+  test('strafing right moves the player along the camera right vector', () => {
+    const w = freshWorld()
+    resetInput()
+    w.player.inVehicle = -1
+    // Face a direction with nothing to walk into, then strafe.
+    for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+      const road = w.city.nodes[nearestNode(w.city, w.player.x, w.player.z)]
+      w.player.x = road.x
+      w.player.z = road.z
+      w.player.vx = 0
+      w.player.vz = 0
+      w.cam.yaw = yaw
+      const x0 = w.player.x
+      const z0 = w.player.z
+      input.right = 1
+      run(1)
+      input.right = 0
+      const dx = w.player.x - x0
+      const dz = w.player.z - z0
+      const moved = Math.hypot(dx, dz)
+      expect(moved).toBeGreaterThan(0.5)
+      // Movement must line up with "right", not its opposite.
+      const alignment = (dx * rightX(yaw) + dz * rightZ(yaw)) / moved
+      expect(alignment).toBeGreaterThan(0.7)
+    }
+    resetInput()
+  })
+
+  test('positive steer turns a car to its right', () => {
+    const w = freshWorld()
+    const v = placeCarOnRoad(w, 3)
+    v.occupant = 'player'
+    v.throttle = 1
+    for (let i = 0; i < 90; i++) stepVehicleAny(w, v, 1 / 60)
+
+    const h0 = v.heading
+    const forwardBefore: [number, number] = [forwardX(h0), forwardZ(h0)]
+    const rightBefore: [number, number] = [rightX(h0), rightZ(h0)]
+    v.steer = 1
+    for (let i = 0; i < 45; i++) stepVehicleAny(w, v, 1 / 60)
+
+    const forwardAfter: [number, number] = [forwardX(v.heading), forwardZ(v.heading)]
+    // The nose must have swung toward the old right-hand direction.
+    const swing = forwardAfter[0] * rightBefore[0] + forwardAfter[1] * rightBefore[1]
+    expect(swing).toBeGreaterThan(0.02)
+    expect(forwardAfter[0] * forwardBefore[0] + forwardAfter[1] * forwardBefore[1]).toBeGreaterThan(0)
+  })
+
+  test('traffic keeps to the right-hand lane', () => {
+    const w = freshWorld()
+    run(12)
+    let correct = 0
+    let counted = 0
+    for (const v of w.vehicles) {
+      if (!v.alive || v.role !== 'traffic' || v.to < 0 || Math.abs(v.speed) < 2) continue
+      const target = w.city.nodes[v.to]
+      const lane = w.city.nodes[v.from]
+      if (!target || !lane) continue
+      const dx = target.x - lane.x
+      const dz = target.z - lane.z
+      const len = Math.hypot(dx, dz) || 1
+      const travel = Math.atan2(dx / len, dz / len)
+      // Offset of the car from the road centreline, projected onto "right".
+      const offX = v.x - (lane.x + (dx / len) * ((v.x - lane.x) * (dx / len) + (v.z - lane.z) * (dz / len)))
+      const offZ = v.z - (lane.z + (dz / len) * ((v.x - lane.x) * (dx / len) + (v.z - lane.z) * (dz / len)))
+      const side = offX * rightX(travel) + offZ * rightZ(travel)
+      counted++
+      if (side > 0) correct++
+    }
+    expect(counted).toBeGreaterThan(4)
+    // Allow for cars mid-turn at junctions.
+    expect(correct / counted).toBeGreaterThan(0.65)
   })
 })
 
