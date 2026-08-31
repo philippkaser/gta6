@@ -343,6 +343,11 @@ export function updateParticles(w: World, dt: number) {
     t.life -= dt
     if (t.life <= 0) t.alive = false
   }
+  for (const s of w.skids) {
+    if (!s.alive) continue
+    s.life -= dt
+    if (s.life <= 0) s.alive = false
+  }
   for (const e of w.explosions) {
     if (e.t < 0) continue
     e.t += dt

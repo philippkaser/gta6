@@ -119,6 +119,79 @@ export function ParticleFx() {
   )
 }
 
+const MAX_SKIDS = 420
+
+/** Tyre marks: flat quads on the tarmac, fading as the rubber wears off. */
+export function SkidFx() {
+  const geo = useMemo(() => {
+    const g = new PlaneGeometry(1, 1)
+    g.rotateX(-Math.PI / 2)
+    g.setAttribute('aAlpha', new InstancedBufferAttribute(new Float32Array(MAX_SKIDS), 1))
+    return g
+  }, [])
+  const mat = useMemo(
+    () =>
+      new ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        uniforms: {},
+        vertexShader: /* glsl */ `
+          attribute float aAlpha;
+          varying vec2 vUv;
+          varying float vAlpha;
+          void main() {
+            vUv = uv;
+            vAlpha = aAlpha;
+            vec4 p = vec4(position, 1.0);
+            #ifdef USE_INSTANCING
+              p = instanceMatrix * p;
+            #endif
+            gl_Position = projectionMatrix * modelViewMatrix * p;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          varying vec2 vUv;
+          varying float vAlpha;
+          void main() {
+            // Soft along the width, so two ribbons read as tyre tracks.
+            float across = 1.0 - smoothstep(0.25, 0.5, abs(vUv.x - 0.5));
+            float along = 1.0 - smoothstep(0.3, 0.5, abs(vUv.y - 0.5));
+            float a = across * along * vAlpha;
+            if (a < 0.01) discard;
+            gl_FragColor = vec4(vec3(0.03, 0.03, 0.035), a);
+          }
+        `,
+      }),
+    [],
+  )
+  const ref = useRef<InstancedMesh>(null)
+
+  useFrame(() => {
+    const w = getWorld()
+    const alpha = geo.getAttribute('aAlpha') as InstancedBufferAttribute
+    let n = 0
+    for (const s of w.skids) {
+      if (!s.alive || n >= MAX_SKIDS) continue
+      dummy.position.set(s.x, 0.02, s.z)
+      dummy.rotation.set(0, s.heading, 0)
+      dummy.scale.set(s.width, 1, 0.5)
+      dummy.updateMatrix()
+      ref.current?.setMatrixAt(n, dummy.matrix)
+      alpha.setX(n, Math.min(1, s.life / s.maxLife) * s.strength * 0.75)
+      n++
+    }
+    alpha.clearUpdateRanges()
+    if (n > 0) alpha.addUpdateRange(0, n)
+    alpha.needsUpdate = n > 0
+    if (ref.current) ref.current.count = n
+    uploadInstances(ref.current, n)
+  })
+
+  return <instancedMesh ref={ref} args={[geo, mat, MAX_SKIDS]} frustumCulled={false} renderOrder={2} />
+}
+
 export function TracerFx() {
   const geo = useMemo(() => new BoxGeometry(1, 1, 1), [])
   const mat = useMemo(

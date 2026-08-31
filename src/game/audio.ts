@@ -472,3 +472,19 @@ export function duckMusic(amount: number, seconds: number) {
   musicBus.gain.setValueAtTime(volMusic * (1 - amount), t)
   musicBus.gain.linearRampToValueAtTime(volMusic, t + seconds)
 }
+
+/** Thunder: a long low rumble, dulled and stretched by distance. */
+export function thunder(distance: number) {
+  if (!ctx || !sfxBus) return
+  const t = now()
+  const far = Math.min(1, distance / 900)
+  const gain = 0.85 * (1 - far * 0.65)
+  const cutoff = 900 - far * 720
+  noise(sfxBus, t, 1.4 + far * 2.6, gain, 'lowpass', cutoff, 0.7)
+  noise(sfxBus, t + 0.05, 0.5 + far * 0.6, gain * 0.5, 'bandpass', 180 + far * 60, 0.5)
+  tone(sfxBus, t, 58 - far * 18, 26, 2.2 + far * 2, gain * 0.6, 'sine')
+  // A close strike has a crack on the front of it.
+  if (far < 0.35) {
+    noise(sfxBus, t, 0.12, 0.7 * (1 - far), 'highpass', 2600)
+  }
+}

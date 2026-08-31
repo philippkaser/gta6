@@ -113,6 +113,18 @@ export function HUD() {
 
   if (s.screen !== 'playing') return null
 
+  if (s.photoMode) {
+    return (
+      <div className="hud">
+        <div className="photo-frame" />
+        <div className="hint">
+          <kbd>WASD</kbd> fly · <kbd>Space</kbd>/<kbd>Ctrl</kbd> up-down · <kbd>Shift</kbd> fast ·{' '}
+          <kbd>P</kbd> exit photo mode
+        </div>
+      </div>
+    )
+  }
+
   const weapon = WEAPONS[s.weapon]
   const health = Math.max(0, Math.min(1, s.health / 100))
   const armor = Math.max(0, Math.min(1, s.armor / 100))

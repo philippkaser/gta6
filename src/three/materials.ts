@@ -488,7 +488,7 @@ export function createSkyMaterial() {
     fragmentShader: /* glsl */ `
       varying vec3 vDir;
       uniform vec3 uSunDir, uMoonDir, uSunColor, uSkyZenith, uSkyHorizon;
-      uniform float uNight, uWeather, uTime;
+      uniform float uNight, uWeather, uTime, uFlash;
       ${GLSL_COMMON}
       ${GLSL_SKY}
       void main() {
@@ -499,6 +499,12 @@ export function createSkyMaterial() {
         float md = max(dot(dir, uMoonDir), 0.0);
         col += vec3(0.85, 0.88, 1.0) * pow(md, 2200.0) * 12.0 * uNight;
         col += vec3(0.4, 0.46, 0.7) * pow(md, 26.0) * 0.16 * uNight;
+
+        // A strike lights the cloud deck from inside, strongest overhead.
+        if (uFlash > 0.001) {
+          float overhead = smoothstep(-0.1, 0.7, dir.y);
+          col += vec3(0.82, 0.88, 1.0) * uFlash * (0.5 + overhead * 2.4);
+        }
 
         // Ground haze below the horizon so the dome never shows a hard edge.
         col = mix(col, uSkyHorizon * 0.85, smoothstep(0.0, -0.28, dir.y));

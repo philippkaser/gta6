@@ -40,6 +40,8 @@ export interface Vehicle {
   stuck: number
   sirenOn: boolean
   sirenPhase: number
+  /** Metres travelled since the last tyre mark was laid down. */
+  skidDist: number
   /** Aircraft: main rotor angle and collective (0.5 holds altitude). */
   rotor: number
   collective: number
@@ -148,6 +150,17 @@ export interface Particle {
   spin: number
 }
 
+export interface Skid {
+  alive: boolean
+  x: number
+  z: number
+  heading: number
+  life: number
+  maxLife: number
+  width: number
+  strength: number
+}
+
 export interface Tracer {
   alive: boolean
   x0: number
@@ -220,6 +233,7 @@ const MAX_PEDS = 168
 const MAX_PROJECTILES = 64
 const MAX_PARTICLES = 1400
 const MAX_TRACERS = 96
+const MAX_SKIDS = 420
 const MAX_EXPLOSIONS = 12
 
 function makeVehicle(id: number): Vehicle {
@@ -229,7 +243,7 @@ function makeVehicle(id: number): Vehicle {
     heading: 0, speed: 0, steer: 0, throttle: 0, braking: 0, handbrake: false,
     wheelAngle: 0, wheelSpin: 0, roll: 0, pitch: 0, color: [1, 1, 1], health: 1000,
     burning: 0, exploded: false, occupant: 'none', from: -1, to: -1, goal: -1, stuck: 0,
-    sirenOn: false, sirenPhase: 0, rotor: 0, collective: 0.5, holdY: 0,
+    sirenOn: false, sirenPhase: 0, skidDist: 0, rotor: 0, collective: 0.5, holdY: 0,
     lightsOn: false, aiSpeedLimit: 20, fleeing: false,
     chasing: false, missionTag: '', respawnT: 0,
   }
@@ -252,12 +266,15 @@ export interface World {
   weather: number // 0 clear .. 1 storm
   weatherTarget: number
   wind: number
+  /** Active lightning strike; `t` below zero means none. */
+  lightning: { t: number; x: number; z: number; power: number; thunderAt: number }
   player: PlayerState
   vehicles: Vehicle[]
   peds: Ped[]
   projectiles: Projectile[]
   particles: Particle[]
   tracers: Tracer[]
+  skids: Skid[]
   explosions: Explosion[]
   pickups: Pickup[]
   markers: Marker[]
@@ -301,6 +318,7 @@ export function createWorld(city: CityData): World {
     weather: 0.12,
     weatherTarget: 0.12,
     wind: 0.3,
+    lightning: { t: -1, x: 0, z: 0, power: 0, thunderAt: -1 },
     player: {
       x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, heading: 0, grounded: true,
       health: PLAYER.maxHealth, armor: 0, inVehicle: -1, anim: 0, speed: 0,
@@ -322,6 +340,9 @@ export function createWorld(city: CityData): World {
     })),
     tracers: Array.from({ length: MAX_TRACERS }, () => ({
       alive: false, x0: 0, y0: 0, z0: 0, x1: 0, y1: 0, z1: 0, life: 0,
+    })),
+    skids: Array.from({ length: MAX_SKIDS }, () => ({
+      alive: false, x: 0, z: 0, heading: 0, life: 0, maxLife: 1, width: 0.25, strength: 1,
     })),
     explosions: Array.from({ length: MAX_EXPLOSIONS }, () => ({ x: 0, y: 0, z: 0, t: -1, power: 1 })),
     pickups: [],
@@ -381,6 +402,36 @@ export function spawnTracer(w: World, x0: number, y0: number, z0: number, x1: nu
     t.life = 0.07
     return
   }
+}
+
+/**
+ * Lay down a tyre mark, reusing the oldest slot once the pool is full so a long
+ * drift never stops leaving rubber.
+ */
+export function spawnSkid(
+  w: World, x: number, z: number, heading: number, width: number, strength: number,
+) {
+  let slot: Skid | null = null
+  let oldest = Infinity
+  for (const s of w.skids) {
+    if (!s.alive) {
+      slot = s
+      break
+    }
+    if (s.life < oldest) {
+      oldest = s.life
+      slot = s
+    }
+  }
+  if (!slot) return
+  slot.alive = true
+  slot.x = x
+  slot.z = z
+  slot.heading = heading
+  slot.maxLife = 26
+  slot.life = slot.maxLife
+  slot.width = width
+  slot.strength = Math.min(1, strength)
 }
 
 export function freeVehicle(w: World): Vehicle | null {

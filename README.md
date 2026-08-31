@@ -29,12 +29,14 @@ incident dispatcher.
 | Traffic | A live road graph with lane discipline, two-phase signals, queueing, collision damage, and civilians that pull over for sirens |
 | Crowds | Pedestrians on the sidewalk network with walk cycles, panic and flight |
 | Factions | Police, three street crews and mission enemies, each shooting anyone from a hostile faction. Turf wars start and finish without the player |
-| Police | Five-star wanted system with escalating pursuit units, foot patrols, a searchlight helicopter from three stars, and a cool-down you beat by actually breaking contact |
+| Police | Five-star wanted system with escalating pursuit units, foot patrols, a searchlight helicopter from three stars, roadblocks parked across junctions ahead of you from four, and a cool-down you beat by actually breaking contact |
 | Living city | An incident dispatcher: bodies bring an ambulance, burning cars bring a fire crew who put the fire out, firefights bring police — all driving the real road network |
 | Missions | 12 story missions across 4 arcs, plus 7 repeatable challenge modes |
 | Collectibles | 60 hidden neon sigils, weapon crates, health/armor/ammo drops, 7 gun stores |
 | Weapons | 10 weapons — melee, hitscan and projectile, with recoil, spread, reloads and splash damage |
-| Audio | 6 generative radio stations, synthesised engines, sirens, gunfire and explosions — all Web Audio, zero assets |
+| Weather | A day/night cycle and four weather states, up to thunderstorms — lightning strikes flash the sky and the whole city, with thunder delayed by the distance the sound has to travel |
+| Detail | Tyre marks that stay on the tarmac, per-instance damage that crumples panels, volumetric headlight and searchlight beams, photo mode with a free camera |
+| Audio | 6 generative radio stations, synthesised engines, sirens, gunfire, thunder and explosions — all Web Audio, zero assets |
 
 ## How it is put together
 
@@ -84,14 +86,45 @@ tightened, higher-resolution shadow cascade instead.
 
 `WASD` move/drive · mouse look · `LMB` fire · `RMB` aim · `Shift` sprint · `Space` jump / handbrake ·
 `F` enter or exit a vehicle · `R` reload · `Q`/`E`/wheel cycle weapons · `1`–`0` select weapon ·
-`H` horn · `V` siren · `[`/`]` radio · `M` map · `Esc` pause.
+`H` horn · `V` siren · `[`/`]` radio · `M` map · `P` photo mode · `Esc` pause.
 
 In a helicopter: `W`/`S` pitch the nose to fly forward or back, `A`/`D` yaw and bank, `Space` climbs and
 `Ctrl` descends. You can only board or leave one on the ground.
 
 Gamepads are picked up automatically.
 
+## The heading convention
+
+The world is Y-up and right-handed, matching three.js. A heading of 0 faces **+Z**,
+so `forward = (sin h, cos h)` and `right = cross(forward, up) = (-cos h, sin h)`.
+
+Note the sign: facing +Z, your right hand points down world **-X**. Turning right
+therefore *decreases* the heading. This lives in `game/heading.ts` and everything
+routes through it — strafing, the aim camera, all three vehicle steering models,
+the AI's heading-error-to-steering conversion, and traffic's lane offset. Getting
+it backwards is invisible until someone strafes the wrong way, so there are tests
+pinning it.
+
 ## Performance
+
+Frame spikes in a three.js game are usually shader compilation, and this one was
+no exception. Two rules keep it flat, both learned by counting
+`renderer.info.programs` in a real browser:
+
+1. **Never toggle a light's `visible` flag.** Three bakes the light counts into
+   every program's cache key, so hiding one recompiles every material in the
+   scene. Lights fade their intensity to zero instead, and meshes that want to
+   disappear scale to zero.
+2. **Warm up with a real scene, not just `renderer.compile()`.** That call never
+   sees the shadow-depth variants and cannot compile an instanced pool whose
+   count is zero. `game/warmup.ts` stages one of every vehicle archetype,
+   pedestrian, particle kind, tracer, explosion, pickup, skid and marker in front
+   of the camera, renders it for six frames, then clears it — behind the title
+   screen's "compiling shaders" step.
+
+Measured: 52 → 96 programs during play before, 55 → 55 after.
+
+
 
 Graphics quality (shadow resolution, MSAA, post chain) is switchable at runtime from the pause menu.
 The fixed-step simulation is capped at four sub-steps per frame, so a stalled tab resumes cleanly

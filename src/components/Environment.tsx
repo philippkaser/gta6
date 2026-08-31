@@ -7,6 +7,7 @@ import {
 import { HALF, WATER_Y, WORLD } from '../game/config'
 import { VEHICLES } from '../game/defs'
 import { getWorld } from '../game/world/runtime'
+import { lightningFlash } from '../game/engine'
 import { createGroundMaterial, createSkyMaterial, createWaterMaterial } from '../three/materials'
 import { env, updateEnv } from '../three/env'
 import { useGame } from '../game/state'
@@ -137,7 +138,7 @@ export function Lighting() {
 
   useFrame(() => {
     const w = getWorld()
-    const s = updateEnv(w.clock, w.weather, w.time, w.wind)
+    const s = updateEnv(w.clock, w.weather, w.time, w.wind, lightningFlash(w))
     const p = w.player
 
     if (scene.fog && 'color' in scene.fog) {

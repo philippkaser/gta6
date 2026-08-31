@@ -213,8 +213,32 @@ function handleWeaponSwitch(w: World) {
   if (input.wheelDelta) cycle(input.wheelDelta > 0 ? 1 : -1)
 }
 
+/** Free-roaming camera for photo mode; the world keeps running behind it. */
+function updateFreeCam(w: World, dt: number) {
+  const cam = w.cam
+  cam.yaw -= input.lookX
+  cam.pitch = clamp(cam.pitch - input.lookY, -1.5, 1.5)
+
+  const speed = (input.sprint ? 48 : 16) * dt
+  const fx = forwardX(cam.yaw) * Math.cos(cam.pitch)
+  const fy = Math.sin(cam.pitch)
+  const fz = forwardZ(cam.yaw) * Math.cos(cam.pitch)
+
+  cam.x += fx * input.forward * speed + rightX(cam.yaw) * input.right * speed
+  cam.y += fy * input.forward * speed + ((input.jump ? 1 : 0) - (input.crouch ? 1 : 0)) * speed
+  cam.z += fz * input.forward * speed + rightZ(cam.yaw) * input.right * speed
+  cam.y = Math.max(0.4, Math.min(400, cam.y))
+  cam.shake = 0
+  cam.dist = 0
+}
+
 export function updatePlayer(w: World, dt: number, ev?: PlayerEvents) {
   const p = w.player
+
+  if (w.freeCam) {
+    updateFreeCam(w, dt)
+    return
+  }
 
   // Death is detected here and nowhere else, before any early return, so dying
   // in a vehicle or to a hazard respawns exactly like dying on foot.

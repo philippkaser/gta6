@@ -11,7 +11,7 @@
  * coverage can be asserted in tests.
  */
 import { VEHICLES, WEAPONS } from './defs'
-import { spawnParticle, spawnTracer, type World } from './world/runtime'
+import { spawnParticle, spawnSkid, spawnTracer, type World } from './world/runtime'
 import { resetVehicle } from './systems/traffic'
 import { spawnPed } from './systems/peds'
 
@@ -54,6 +54,7 @@ export function stageWarmupScene(w: World) {
   }
 
   spawnTracer(w, p.x, 1.5, p.z, p.x + 8, 1.5, p.z + 8)
+  for (let i = 0; i < 4; i++) spawnSkid(w, p.x + i * 0.4, p.z + 4, 0, 0.25, 1)
   const boom = w.explosions.find((e) => e.t < 0)
   if (boom) {
     boom.x = p.x + 10
@@ -75,6 +76,7 @@ export function clearWarmupScene(w: World) {
   for (const ped of w.peds) ped.alive = false
   for (const part of w.particles) part.alive = false
   for (const t of w.tracers) t.alive = false
+  for (const s of w.skids) s.alive = false
   for (const e of w.explosions) e.t = -1
   w.pickups = w.pickups.filter((x) => x.tag !== WARMUP_TAG)
   w.markers = w.markers.filter((m) => m.id !== WARMUP_TAG)

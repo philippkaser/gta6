@@ -3,7 +3,10 @@ import { useEffect, useMemo, useRef } from 'react'
 import { MathUtils } from 'three'
 import { PLAYER } from '../game/config'
 import { VEHICLES, WEAPONS, domainOf } from '../game/defs'
-import { onPickupCollected, playerContext, respawnPlayer, stepGame, type EngineCallbacks } from '../game/engine'
+import {
+  lightningFlash, onPickupCollected, playerContext, respawnPlayer, stepGame,
+  type EngineCallbacks,
+} from '../game/engine'
 import { getWorld } from '../game/world/runtime'
 import { pollInput, setSensitivity } from '../game/input'
 import { useGame, saveGame } from '../game/state'
@@ -84,7 +87,7 @@ export function GameLoop() {
     }
 
     // Environment palette drives every custom shader and both key lights.
-    updateEnv(w.clock, w.weather, w.time, w.wind)
+    updateEnv(w.clock, w.weather, w.time, w.wind, lightningFlash(w))
 
     // ---- camera
     const shake = w.cam.shake

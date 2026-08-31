@@ -349,6 +349,7 @@ const KEYS: [string, string][] = [
   ['V', 'Siren (police vehicles)'],
   ['[ / ]', 'Change radio station'],
   ['M', 'Map'],
+  ['P', 'Photo mode (free camera)'],
   ['Tab / Esc', 'Pause menu'],
 ]
 

@@ -1,5 +1,6 @@
 import { HELI_POLICE, POLICE_CRUISER, POLICE_INTERCEPTOR, VEHICLES, domainOf } from '../defs'
 import { nearestNode } from '../world/city'
+import { forwardX, forwardZ, rightX, rightZ } from '../heading'
 import { spawnPed } from './peds'
 import { resetVehicle } from './traffic'
 import { freeVehicle, spawnTracer, type Vehicle, type World } from '../world/runtime'
@@ -18,6 +19,7 @@ let coolTimer = 0
 let foundTimer = 0
 
 export function resetWanted(w: World) {
+  roadblockTimer = 0
   w.wanted = 0
   w.wantedHeat = 0
   lastHeat = 0
@@ -127,6 +129,63 @@ function spawnHelicopter(w: World) {
   return slot
 }
 
+let roadblockTimer = 0
+
+/**
+ * Park cruisers nose-to-tail across a junction the player is heading for. Only
+ * worth doing ahead of them — a roadblock behind you is just scenery.
+ */
+function tryRoadblock(w: World) {
+  const p = w.player
+  const veh = p.inVehicle >= 0 ? w.vehicles[p.inVehicle] : null
+  const speed = veh ? Math.hypot(veh.vx, veh.vz) : Math.hypot(p.vx, p.vz)
+  if (speed < 8) return false
+
+  const dirX = (veh ? veh.vx : p.vx) / speed
+  const dirZ = (veh ? veh.vz : p.vz) / speed
+
+  let best = -1
+  let bestScore = 0
+  for (let i = 0; i < w.city.nodes.length; i++) {
+    const n = w.city.nodes[i]
+    if (n.links.length < 3) continue
+    const dx = n.x - p.x
+    const dz = n.z - p.z
+    const d = Math.hypot(dx, dz)
+    if (d < 110 || d > 230) continue
+    const ahead = (dx / d) * dirX + (dz / d) * dirZ
+    if (ahead < 0.82) continue // must be genuinely in front
+    if (ahead > bestScore) {
+      bestScore = ahead
+      best = i
+    }
+  }
+  if (best < 0) return false
+
+  const node = w.city.nodes[best]
+  const across = Math.atan2(dirX, dirZ) + Math.PI / 2
+  for (let i = -1; i <= 1; i++) {
+    const slot = freeVehicle(w)
+    if (!slot) break
+    resetVehicle(slot, POLICE_CRUISER)
+    slot.role = 'police'
+    slot.occupant = 'none' // parked and abandoned, a physical obstacle
+    slot.x = node.x + rightX(across) * i * 3.1
+    slot.z = node.z + rightZ(across) * i * 3.1
+    slot.heading = across
+    slot.sirenOn = true
+    slot.lightsOn = true
+    slot.chasing = true
+    slot.aiSpeedLimit = 0
+  }
+  for (let i = 0; i < 2; i++) {
+    spawnPed(w, node.x + forwardX(across) * (i === 0 ? 4 : -4), node.z + forwardZ(across) * (i === 0 ? 4 : -4), {
+      cop: true,
+    })
+  }
+  return true
+}
+
 function spawnFootCop(w: World) {
   const p = w.player
   const angle = Math.random() * Math.PI * 2
@@ -177,8 +236,9 @@ export function updatePolice(w: World, dt: number) {
   if (w.wanted === 0) return
 
   // Maintain the pursuit fleet — but stop hunting once the player has shaken them.
+  // Abandoned cars (roadblocks) are obstacles, not units.
   let units = 0
-  for (const v of w.vehicles) if (v.alive && v.chasing) units++
+  for (const v of w.vehicles) if (v.alive && v.chasing && v.occupant !== 'none') units++
   const want = evading ? 0 : MAX_UNITS[w.wanted]
   foundTimer -= dt
   if (units < want && foundTimer <= 0) {
@@ -194,6 +254,13 @@ export function updatePolice(w: World, dt: number) {
     if (footCops < wantFoot && Math.random() < dt * 1.4) spawnFootCop(w)
   }
 
+  // Roadblocks from four stars, but never more than one at a time.
+  roadblockTimer -= dt
+  if (w.wanted >= 4 && !evading && roadblockTimer <= 0) {
+    if (tryRoadblock(w)) roadblockTimer = 22
+    else roadblockTimer = 3
+  }
+
   // Air support from three stars up.
   let heliCount = 0
   for (const v of w.vehicles) {
@@ -206,6 +273,11 @@ export function updatePolice(w: World, dt: number) {
   // Pursuit cars disgorge officers when they catch up.
   for (const v of w.vehicles) {
     if (!v.alive || !v.chasing) continue
+    // A car with nobody in it stays where it was parked, lights still going.
+    if (v.occupant === 'none') {
+      v.sirenPhase += dt
+      continue
+    }
     if (domainOf(VEHICLES[v.def]) === 'air') {
       flyPursuit(w, v, dt)
       continue

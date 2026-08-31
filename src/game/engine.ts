@@ -15,7 +15,7 @@ import {
   updateMissions, type MissionCallbacks,
 } from './systems/missions'
 import { resetIncidents, updateEvents } from './systems/events'
-import { sfx, updateRadio } from './audio'
+import { sfx, thunder, updateRadio } from './audio'
 
 export interface EngineCallbacks extends MissionCallbacks, PlayerEvents {
   sigil: (total: number) => void
@@ -119,6 +119,44 @@ export function respawnPlayer(w: World, busted: boolean) {
   clearHeat(w)
   if (busted) w.stats.busts++
   else w.stats.deaths++
+}
+
+/**
+ * Lightning intensity for a strike `t` seconds old: two or three rapid pulses
+ * rather than one flat flash, which is what makes it read as lightning.
+ */
+export function flashProfile(t: number, power: number): number {
+  if (t < 0 || t > 0.55) return 0
+  const pulse = (at: number, width: number, amp: number) =>
+    t < at ? 0 : Math.exp(-(((t - at) / width) ** 2)) * amp
+  return (pulse(0, 0.045, 1) + pulse(0.11, 0.03, 0.55) + pulse(0.24, 0.05, 0.32)) * power
+}
+
+function updateLightning(w: World, dt: number) {
+  const bolt = w.lightning
+
+  if (bolt.t >= 0) {
+    bolt.t += dt
+    if (bolt.thunderAt >= 0 && bolt.t >= bolt.thunderAt) {
+      thunder(Math.hypot(bolt.x - w.player.x, bolt.z - w.player.z))
+      bolt.thunderAt = -1
+    }
+    // Keep the strike alive until its thunder has been heard.
+    if (bolt.t > 0.6 && bolt.thunderAt < 0) bolt.t = -1
+  }
+
+  if (bolt.t >= 0 || w.weather < 0.72) return
+  // Roughly one strike every eight seconds at full storm.
+  if (Math.random() > dt * (w.weather - 0.72) * 1.6) return
+
+  const angle = Math.random() * Math.PI * 2
+  const dist = 90 + Math.random() * 900
+  bolt.x = w.player.x + Math.cos(angle) * dist
+  bolt.z = w.player.z + Math.sin(angle) * dist
+  bolt.power = 0.55 + Math.random() * 0.45
+  bolt.t = 0
+  // Sound travels about 340 m/s; the delay is what sells the distance.
+  bolt.thunderAt = dist / 340
 }
 
 function updateWeather(w: World, dt: number) {
@@ -246,6 +284,7 @@ export function stepGame(dt: number, cb: EngineCallbacks, completed: string[], c
     w.time += step
 
     updateWeather(w, step)
+    updateLightning(w, step)
     updatePlayer(w, step, cb)
     updateTraffic(w, step)
     updatePeds(w, step)
@@ -264,6 +303,9 @@ export function stepGame(dt: number, cb: EngineCallbacks, completed: string[], c
   void collectedSigils
 }
 
+/** Current flash level, for the renderer. */
+export const lightningFlash = (w: World) => flashProfile(w.lightning.t, w.lightning.power)
+
 export function playerContext(w: World) {
   const p = w.player
   const hours = Math.floor(w.clock)
@@ -272,7 +314,7 @@ export function playerContext(w: World) {
     district: DISTRICT_NAMES[districtAt(w.city, p.x, p.z)] ?? 'Vice City',
     clockLabel: `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}`,
     weatherLabel:
-      w.weather < 0.2 ? 'Clear' : w.weather < 0.45 ? 'Hazy' : w.weather < 0.7 ? 'Rain' : 'Storm',
+      w.weather < 0.2 ? 'Clear' : w.weather < 0.45 ? 'Hazy' : w.weather < 0.7 ? 'Rain' : 'Thunderstorm',
     weaponName: WEAPONS[p.weapon].name,
   }
 }

@@ -15,6 +15,8 @@ export const env = {
   uWind: { value: 0.3 },
   uPlayer: { value: new Vector3() },
   uFogDensity: { value: 0.0016 },
+  /** 0..1 lightning flash, applied to sky and ambient together. */
+  uFlash: { value: 0 },
   uAmbient: { value: new Color(0.3, 0.36, 0.5) },
   uHeadlight: { value: new Vector3(0, -999, 0) },
   uHeadlightDir: { value: new Vector3(0, 0, 1) },
@@ -56,7 +58,13 @@ const sample: EnvSample = {
 }
 
 /** Recompute sun position and the whole palette from the in-game clock. */
-export function updateEnv(clock: number, weather: number, time: number, wind: number): EnvSample {
+export function updateEnv(
+  clock: number,
+  weather: number,
+  time: number,
+  wind: number,
+  flash = 0,
+): EnvSample {
   const t = ((clock - 6) / 12) * Math.PI
   const x = Math.cos(t)
   const y = Math.sin(t)
@@ -98,12 +106,14 @@ export function updateEnv(clock: number, weather: number, time: number, wind: nu
   env.uWind.value = wind
   env.uTime.value = time
   env.uFogDensity.value = 0.0011 + weather * 0.0026 + nightF * 0.0006
+  env.uFlash.value = flash
 
   sample.sun.copy(env.uSunDir.value)
   sample.sunIntensity = Math.max(0, elev) * (1 - weather * 0.62) * 3.1 + duskF * 0.5
   sample.moonIntensity = nightF * 0.42 * (1 - weather * 0.5)
   sample.night = nightF
-  sample.ambient = 0.34 + dayF * 0.42 + duskF * 0.14
+  // Bright enough to read as lightning, short of a full white-out.
+  sample.ambient = 0.34 + dayF * 0.42 + duskF * 0.14 + flash * 1.4
   return sample
 }
 

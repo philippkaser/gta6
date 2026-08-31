@@ -6,7 +6,9 @@ import { Warmup } from './components/Warmup'
 import { Ground, Lighting, Ocean, Seabed, SkyDome, SkyEnvironment } from './components/Environment'
 import { CityMeshes } from './components/City'
 import { PedMeshes, PlayerAvatar, VehicleMeshes } from './components/Actors'
-import { ExplosionFx, MarkerFx, ParticleFx, PickupFx, PostFx, TracerFx } from './components/Effects'
+import {
+  ExplosionFx, MarkerFx, ParticleFx, PickupFx, PostFx, SkidFx, TracerFx,
+} from './components/Effects'
 import { LightCones } from './components/Volumetrics'
 import { HUD } from './ui/HUD'
 import { ControlsScreen, PauseMenu, ShopScreen, TitleScreen } from './ui/Menus'
@@ -95,6 +97,16 @@ export default function App() {
         } else if (st.screen === 'paused' || st.screen === 'map' || st.screen === 'shop') {
           resume()
         }
+        sfx.uiClick()
+      }
+      if (code === 'KeyP' && st.screen === 'playing') {
+        const w = getWorld()
+        w.freeCam = !w.freeCam
+        if (w.freeCam) {
+          // Start the free camera where the player camera already is.
+          w.cam.dist = 0
+        }
+        useGame.setState({ photoMode: w.freeCam })
         sfx.uiClick()
       }
       if (code === 'KeyM' && (st.screen === 'playing' || st.screen === 'map')) {
@@ -188,6 +200,7 @@ export default function App() {
           <VehicleMeshes />
           <PedMeshes />
           <PlayerAvatar />
+          <SkidFx />
           <PickupFx />
           <MarkerFx />
           <ParticleFx />

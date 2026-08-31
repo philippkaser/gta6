@@ -3,7 +3,7 @@ import { resolveCircle } from './collision'
 import { overWater } from '../world/city'
 import { forwardX, forwardZ, rightX, rightZ, steerToYawRate } from '../heading'
 import { seaLevelAt } from '../world/water'
-import { spawnParticle, type Vehicle, type World } from '../world/runtime'
+import { spawnParticle, spawnSkid, type Vehicle, type World } from '../world/runtime'
 import { GRAVITY } from '../config'
 import { sfx } from '../audio'
 
@@ -73,6 +73,28 @@ export function stepVehicle(w: World, v: Vehicle, dt: number) {
   const slipBefore = vr
   vr -= vr * Math.min(1, grip * dt)
   const slip = Math.abs(slipBefore)
+
+  // Rubber on the road: laid at a fixed spacing so the trail is even at any speed.
+  const lockedUp = v.handbrake && Math.abs(vf) > 3
+  const skidding = !airborne && !wrecked && (slip > 2.6 || lockedUp)
+  if (skidding) {
+    v.skidDist += Math.abs(vf) * dt
+    if (v.skidDist > 0.34) {
+      v.skidDist = 0
+      const strength = Math.min(1, (lockedUp ? 0.55 : 0) + slip * 0.16)
+      const inset = def.wid * 0.36
+      for (const side of [1, -1]) {
+        spawnSkid(
+          w,
+          v.x - fx * def.len * 0.3 + rx * inset * side,
+          v.z - fz * def.len * 0.3 + rz * inset * side,
+          v.heading,
+          def.wid * 0.2,
+          strength,
+        )
+      }
+    }
+  } else v.skidDist = 0
 
   if (slip > 3.4 && !airborne && Math.random() < slip * 0.05) {
     const bx = v.x - fx * def.len * 0.35

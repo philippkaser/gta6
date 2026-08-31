@@ -96,6 +96,7 @@ interface GameStore {
 
   settings: Settings
   fps: number
+  photoMode: boolean
 
   setScreen: (s: Screen) => void
   setReady: (r: boolean) => void
@@ -160,6 +161,7 @@ export const useGame = create<GameStore>((set, get) => ({
 
   settings: loadSettings(),
   fps: 60,
+  photoMode: false,
 
   setScreen: (screen) => set({ screen }),
   setReady: (ready) => set({ ready }),

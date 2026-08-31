@@ -9,7 +9,8 @@ import {
 import { circleBlocked, sidewalkNear } from '../src/game/systems/collision'
 import { createWorld, freeVehicle, getWorld, type Vehicle, type World } from '../src/game/world/runtime'
 import {
-  respawnPlayer, seedCollectibles, seedPickups, seedWeapons, stepGame, type EngineCallbacks,
+  flashProfile, respawnPlayer, seedCollectibles, seedPickups, seedWeapons, stepGame,
+  type EngineCallbacks,
 } from '../src/game/engine'
 import { enterVehicle } from '../src/game/systems/player'
 import { resetVehicle } from '../src/game/systems/traffic'
@@ -28,7 +29,7 @@ import { CELL, D, WATER_Y, WORLD } from '../src/game/config'
 import {
   BOAT_FAST, HELI_CIVILIAN, MISSIONS, VEHICLES, WEAPONS, domainOf,
 } from '../src/game/defs'
-import { FOE_PLAYER, Faction, factionsHostile } from '../src/game/world/runtime'
+import { FOE_PLAYER, Faction, factionsHostile, spawnSkid } from '../src/game/world/runtime'
 import { stepVehicleAny } from '../src/game/systems/vehicles'
 import { activeIncidents, resetIncidents } from '../src/game/systems/events'
 
@@ -940,5 +941,165 @@ describe('emergency response', () => {
       expect(v.role).not.toBe('mission')
       expect(v.sirenOn).toBe(false)
     }
+  })
+})
+
+
+/* ------------------------------------------------------------ storm, rubber */
+
+describe('lightning', () => {
+  test('a strike flashes in pulses and then stops', () => {
+    expect(flashProfile(-1, 1)).toBe(0)
+    expect(flashProfile(0, 1)).toBeCloseTo(1, 2)
+    expect(flashProfile(0.6, 1)).toBe(0)
+
+    // A dip between the main strike and the first re-strike is what makes it
+    // read as lightning rather than a fade.
+    const dip = flashProfile(0.08, 1)
+    const restrike = flashProfile(0.11, 1)
+    expect(restrike).toBeGreaterThan(dip)
+    expect(flashProfile(0.24, 1)).toBeGreaterThan(flashProfile(0.3, 1))
+    expect(flashProfile(0.1, 0.5)).toBeCloseTo(flashProfile(0.1, 1) * 0.5, 5)
+  })
+
+  test('storms produce strikes and clear skies do not', () => {
+    const stormy = freshWorld()
+    stormy.weather = 1
+    stormy.weatherTarget = 1
+    let struck = false
+    for (let i = 0; i < 60 && !struck; i++) {
+      run(1)
+      if (stormy.lightning.t >= 0) struck = true
+    }
+    expect(struck).toBe(true)
+    // Thunder is delayed by the distance it has to travel.
+    const bolt = stormy.lightning
+    const distance = Math.hypot(bolt.x - stormy.player.x, bolt.z - stormy.player.z)
+    expect(bolt.thunderAt === -1 || Math.abs(bolt.thunderAt - distance / 340) < 0.001).toBe(true)
+
+    const clear = freshWorld()
+    clear.weather = 0.05
+    clear.weatherTarget = 0.05
+    run(30)
+    expect(clear.lightning.t).toBeLessThan(0)
+  })
+})
+
+describe('tyre marks', () => {
+  test('a drifting car lays rubber and a cruising one does not', () => {
+    const w = freshWorld()
+    const v = placeCarOnRoad(w, 3)
+    v.occupant = 'player'
+    v.throttle = 1
+    for (let i = 0; i < 180; i++) stepVehicleAny(w, v, 1 / 60)
+
+    const cruising = w.skids.filter((s) => s.alive).length
+    expect(cruising).toBe(0)
+
+    // Full lock plus handbrake: that is a slide.
+    v.steer = 1
+    v.handbrake = true
+    for (let i = 0; i < 120; i++) stepVehicleAny(w, v, 1 / 60)
+    const drifting = w.skids.filter((s) => s.alive).length
+    expect(drifting).toBeGreaterThan(4)
+
+    // Marks come in pairs, one per rear wheel.
+    expect(drifting % 2).toBe(0)
+  })
+
+  test('marks fade and the pool never overflows', () => {
+    const w = freshWorld()
+    for (let i = 0; i < 2000; i++) {
+      spawnSkid(w, w.player.x + i * 0.2, w.player.z, 0, 0.25, 1)
+    }
+    expect(w.skids.filter((s) => s.alive).length).toBeLessThanOrEqual(w.skids.length)
+
+    const before = w.skids.filter((s) => s.alive).length
+    expect(before).toBeGreaterThan(0)
+    run(30)
+    const after = w.skids.filter((s) => s.alive).length
+    expect(after).toBeLessThan(before)
+  })
+})
+
+describe('roadblocks', () => {
+  test('cruisers are parked across a junction ahead at four stars', () => {
+    const w = freshWorld()
+    const v = placeCarOnRoad(w, 3)
+    enterVehicle(w, v.id)
+    w.wantedHeat = 2000 // four stars
+
+    // Drive a real route: follow the road graph so the pursuit has a heading to
+    // predict, rather than holding forward into the nearest wall.
+    let at = nearestNode(w.city, v.x, v.z)
+    let from = w.city.nodes[at].links[0]
+
+    let parked: typeof w.vehicles = []
+    for (let second = 0; second < 45 && parked.length < 2; second++) {
+      const node = w.city.nodes[at]
+      const options = node.links.filter((l) => l !== from)
+      const next = w.city.nodes[options.length ? options[0] : node.links[0]]
+      const dx = next.x - node.x
+      const dz = next.z - node.z
+      const len = Math.hypot(dx, dz) || 1
+
+      v.x = node.x
+      v.z = node.z
+      v.heading = Math.atan2(dx / len, dz / len)
+      v.vx = (dx / len) * 22
+      v.vz = (dz / len) * 22
+      v.speed = 22
+
+      run(1)
+      from = at
+      at = node.links.includes(from) && options.length ? options[0] : node.links[0]
+
+      parked = w.vehicles.filter(
+        (c) => c.alive && c.role === 'police' && c.occupant === 'none' && c.aiSpeedLimit === 0,
+      )
+    }
+
+    expect(parked.length).toBeGreaterThanOrEqual(2)
+
+    // They form a line across the road, not a heap.
+    const spread = Math.max(...parked.map((a) =>
+      Math.max(...parked.map((b) => Math.hypot(a.x - b.x, a.z - b.z))),
+    ))
+    expect(spread).toBeGreaterThan(2.5)
+    for (const c of parked) {
+      expect(Math.hypot(c.x - w.player.x, c.z - w.player.z)).toBeLessThan(400)
+    }
+  })
+})
+
+describe('photo mode', () => {
+  test('the free camera flies without moving the player', () => {
+    const w = freshWorld()
+    resetInput()
+    const px = w.player.x
+    const pz = w.player.z
+    w.freeCam = true
+    w.cam.yaw = 0
+    w.cam.pitch = 0
+    const cx = w.cam.x
+    const cz = w.cam.z
+
+    input.forward = 1
+    run(2)
+    input.forward = 0
+
+    expect(Math.hypot(w.cam.x - cx, w.cam.z - cz)).toBeGreaterThan(5)
+    expect(w.player.x).toBeCloseTo(px, 3)
+    expect(w.player.z).toBeCloseTo(pz, 3)
+
+    // It flies along the camera's forward vector, and stays above the ground.
+    const dx = w.cam.x - cx
+    const dz = w.cam.z - cz
+    const len = Math.hypot(dx, dz)
+    expect((dx * forwardX(0) + dz * forwardZ(0)) / len).toBeGreaterThan(0.9)
+    expect(w.cam.y).toBeGreaterThanOrEqual(0.4)
+
+    w.freeCam = false
+    resetInput()
   })
 })

@@ -290,3 +290,17 @@ canvas { display: block; touch-action: none; }
   background: repeating-linear-gradient(180deg, #fff 0 1px, transparent 1px 3px);
   mix-blend-mode: overlay;
 }
+
+/* ------------------------------------------------------------ photo mode */
+
+.photo-frame {
+  position: absolute; inset: 0; pointer-events: none;
+  border: 2px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.55);
+}
+.photo-frame::before, .photo-frame::after {
+  content: ''; position: absolute; left: 0; right: 0; height: 1px;
+  background: rgba(255, 255, 255, 0.09);
+}
+.photo-frame::before { top: 33.33%; }
+.photo-frame::after { top: 66.66%; }
